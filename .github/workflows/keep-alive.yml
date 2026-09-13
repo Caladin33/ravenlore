@@ -2,7 +2,7 @@ name: Keep Supabase Alive
 
 on:
   schedule:
-    - cron: '17 4 * * 1,4'   # 04:17 UTC, Mondays & Thursdays
+         - cron: '17 4 * * *'   # every day at 04:17 UTC
   workflow_dispatch:
 
 jobs:
