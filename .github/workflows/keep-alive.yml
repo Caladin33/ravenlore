@@ -12,10 +12,14 @@ jobs:
       - name: Ping Supabase
         run: |
           response=$(curl -s -o /dev/null -w "%{http_code}" \
-            "${{ secrets.SUPABASE_URL }}/rest/v1/campaigns?select=id&limit=1" \
-            -H "apikey: ${{ secrets.SUPABASE_KEY }}")
+            -X PATCH \
+            "${{ secrets.SUPABASE_URL }}/rest/v1/keepalive_ping?id=eq.1" \
+            -H "apikey: ${{ secrets.SUPABASE_KEY }}" \
+            -H "Content-Type: application/json" \
+            -H "Prefer: return=minimal" \
+            -d '{"pinged_at": "now()"}')
           echo "HTTP status: $response"
-          if [ "$response" != "200" ]; then
+          if [ "$response" != "204" ] && [ "$response" != "200" ]; then
             echo "Ping failed with status $response" >&2
             exit 1
           fi
