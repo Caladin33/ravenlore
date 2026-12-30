@@ -1,5 +1,5 @@
 // GMView.jsx
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useCallback } from 'react'
 import { loadCampaignCharacters, loadAllCampaignCharacters, saveCharacterByOwner, resolvePending } from '../characterDB'
 import druidFormsData from '../data/druidForms.json'
 import RollFeed from './RollFeed'
@@ -450,12 +450,23 @@ export default function GMView({ userId, isSuperuser, onBack, onOpenAsGM, onOpen
 
   useEffect(() => { load() }, [])
 
-  // The newest copy of one campaign's characters, for NPC attacks. Leaves this page as it is.
-  const loadLatest = async (campaignId) => {
-    if (!isSuperuser) return (await loadCampaignCharacters(userId)).charactersByCampaign[campaignId] || []
-    const { myCampaigns: mine } = await loadAllCampaignCharacters(userId)
-    return mine.find(({ campaign }) => campaign.id === campaignId)?.characters || []
-  }
+  // Gets one campaign's newest characters for NPC attacks. Also updates the cards on this
+  // page, without the loading screen, so saving from a card can't undo damage.
+  const loadLatest = useCallback(async (campaignId) => {
+    if (isSuperuser) {
+      const result = await loadAllCampaignCharacters(userId)
+      const found = result.myCampaigns.find(({ campaign }) => campaign.id === campaignId)
+      if (!found) return [] // loading failed, so keep what is on screen
+      setMyCampaigns(result.myCampaigns)
+      setOtherCampaigns(result.otherCampaigns)
+      setNoCampaignChars(result.noCampaignChars)
+      return found.characters
+    }
+    const latest = (await loadCampaignCharacters(userId)).charactersByCampaign
+    if (!latest[campaignId]) return []
+    setCharactersByCampaign(latest)
+    return latest[campaignId]
+  }, [isSuperuser, userId])
 
   const handleUpdate = async (char) => {
     const ownerId = char._ownerId
@@ -508,7 +519,7 @@ export default function GMView({ userId, isSuperuser, onBack, onOpenAsGM, onOpen
           <div key={campaign.id} style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
             <RollFeed campaignId={campaign.id} title={`${campaign.name} Rolls`} />
             <TargetManager campaignId={campaign.id} title={`${campaign.name} Targets`}
-              characters={characters} loadCharacters={() => loadLatest(campaign.id)} />
+              characters={characters} loadCharacters={loadLatest} />
           </div>
         ))}
         <BucketSection
@@ -585,7 +596,7 @@ export default function GMView({ userId, isSuperuser, onBack, onOpenAsGM, onOpen
       {activeCampaign && <RollFeed campaignId={activeCampaign} />}
       {activeCampaign && (
         <TargetManager key={activeCampaign} campaignId={activeCampaign}
-          characters={charactersByCampaign[activeCampaign] || []} loadCharacters={() => loadLatest(activeCampaign)} />
+          characters={charactersByCampaign[activeCampaign] || []} loadCharacters={loadLatest} />
       )}
 
       {/* Character list */}

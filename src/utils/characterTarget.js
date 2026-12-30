@@ -1,7 +1,7 @@
 // Turns a character's sheet into something an NPC can attack.
 // Pure functions: `stats` comes from calculate() and `armorTables` is data/armor.json.
 import { DEFAULT_ACTIONS, MAX_ACTIONS, MIN_ACTIONS, SHIELD_SLOT, cleanSide } from './combatRoll.js'
-import { COMMITTED_STRIKES_WEAPONS, LOCATIONS } from './damageRoll.js'
+import { COMMITTED_STRIKES_WEAPONS, LOCATIONS, cleanDamageRoll } from './damageRoll.js'
 import { blankTarget } from './targets.js'
 
 export const DEFENSE_STANCES = { wave: 'Wave Stance', wind: 'Wind Stance', stone: 'Stone Stance' }
@@ -15,6 +15,13 @@ export const DEFAULT_DEFENSE = {
 const whole = (value) => Math.trunc(Number(value)) || 0
 const count = (value) => Math.max(0, whole(value))
 const hasShield = (character) => (character.armor?.shield?.type || 'None') !== 'None'
+
+// Codes such as "MW": size, then material. A shield that was never hit has no saved HP.
+function shieldHPNow(character, armorTables) {
+  const material = { L: 'Leather', W: 'Wood', M: 'Metal' }[character.armor?.shield?.type?.[1]]
+  const max = armorTables.shieldMaterials.find(item => item.material === material)?.hp ?? 0
+  return count(character.hp?.shieldCurrent ?? max)
+}
 
 // Checks the choices in the defense form against the character's current sheet.
 // Returns { slots, options, mainIndex, offIndex, actions, stance, stanceRanks,
@@ -64,16 +71,13 @@ export function characterTarget({ character, stats, setup, armorTables }) {
   const immuneToBreaches = parts.filter(part => part !== 'head' && bodyArmor(part)?.special?.includes('Immune to Breaches'))
   const forEachPart = (value) => Object.fromEntries(parts.map(part => [part, value(part)]))
 
-  // Codes such as "MW": size, then material
-  const material = { L: 'Leather', W: 'Wood', M: 'Metal' }[armor.shield?.type?.[1]]
-  const shieldMaxHP = armorTables.shieldMaterials.find(item => item.material === material)?.hp ?? 0
-
   // Parry adds the main weapon's precision, but not with Awkward weapons
   const main = slots[mainIndex]
   const canParry = stats.parryRank > 0 && main && !/awkward/i.test(main.weaponClass || '')
 
   return {
     ...blankTarget(),
+    characterId: character._rowId ?? null,
     name: character.name || 'Unknown',
     evasion: whole(usesShield ? stats.evasion : stats.evasionNoShield),
     rearEvasion: whole(stats.rearEvasion),
@@ -82,13 +86,78 @@ export function characterTarget({ character, stats, setup, armorTables }) {
     bonusAR: count(stats.bonusAR),
     naturalAR: count(stats.naturalArmor),
     shieldAR: usesShield ? count(stats.shieldAR) : 0,
-    shieldHP: usesShield ? count(character.hp?.shieldCurrent ?? shieldMaxHP) : 0,
+    shieldHP: usesShield ? shieldHPNow(character, armorTables) : 0,
     barrierHP: count(character.hp?.barrierHP),
     tempHP: count(character.hp?.tempHP),
     ar: forEachPart(part => count(armorAR(part)) + count(stats.deflectionAR?.[part])),
     breaches: forEachPart(part => (immuneToBreaches.includes(part) ? 0 : count(armor[part]?.breaches))),
     immuneToBreaches,
   }
+}
+
+// ── APPLYING DAMAGE ───────────────────────────────────────────────────────────
+
+const LOSSES = ['hpLost', 'breachesCaused', 'shieldLost', 'barrierLost', 'tempLost']
+export const changesSheet = (hands) => hands.some(hand => LOSSES.some(key => hand[key] > 0))
+
+// "Torso -6 HP, Torso AR -2, Barrier -5"
+export function hitSummary(hands) {
+  const total = (key) => hands.reduce((sum, hand) => sum + hand[key], 0)
+  const parts = Object.entries(LOCATIONS).flatMap(([part, name]) => {
+    const here = hands.filter(hand => hand.location === part)
+    const lost = (key) => here.reduce((sum, hand) => sum + hand[key], 0)
+    return [lost('hpLost') > 0 && `${name} -${lost('hpLost')} HP`, lost('breachesCaused') > 0 && `${name} AR -${lost('breachesCaused')}`]
+  })
+  return [
+    ...parts,
+    total('shieldLost') > 0 && `Shield -${total('shieldLost')}`,
+    total('barrierLost') > 0 && `Barrier -${total('barrierLost')}`,
+    total('tempLost') > 0 && `Temp HP -${total('tempLost')}`,
+  ].filter(Boolean).join(', ')
+}
+
+// Takes a finished damage roll off a character. HP can go below 0.
+// Returns { character: a changed copy, changes: [{ name, from, to }] }
+export function applyHit({ character, stats, hands, armorTables }) {
+  const hp = { ...character.hp, current: { ...character.hp?.current } }
+  const armor = { ...character.armor }
+  const changes = []
+  const change = (name, from, to) => {
+    const known = changes.find(item => item.name === name) // both hands can hit the same place
+    if (known) known.to = to
+    else if (from !== to) changes.push({ name, from, to })
+    return to
+  }
+  const spend = (name, field, now, key) => {
+    const lost = hands.reduce((sum, hand) => sum + hand[key], 0)
+    if (lost > 0) hp[field] = change(name, now, Math.max(0, now - lost))
+  }
+  if (hasShield(character)) spend('Shield HP', 'shieldCurrent', shieldHPNow(character, armorTables), 'shieldLost')
+  spend('Barrier HP', 'barrierHP', count(hp.barrierHP), 'barrierLost')
+  spend('Temp HP', 'tempHP', count(hp.tempHP), 'tempLost')
+
+  const maxHP = {
+    torso: stats.hp.torso, head: stats.hp.head,
+    rArm: stats.hp.arm, lArm: stats.hp.arm, rLeg: stats.hp.leg, lLeg: stats.hp.leg,
+  }
+  for (const { location, hpLost, breachesCaused } of hands) {
+    if (hpLost > 0) {
+      const now = whole(hp.current[location] ?? maxHP[location]) // nothing saved means full HP
+      hp.current[location] = change(`${LOCATIONS[location]} HP`, now, now - hpLost)
+    }
+    if (breachesCaused > 0) {
+      const now = count(armor[location]?.breaches)
+      armor[location] = { ...armor[location], breaches: change(`${LOCATIONS[location]} breaches`, now, now + breachesCaused) }
+    }
+  }
+  return { character: { ...character, hp, armor }, changes }
+}
+
+// A damage roll sent to a character's player: the roll plus characterId, or null
+export function cleanHit(hit) {
+  const roll = cleanDamageRoll(hit)
+  const characterId = cleanText(hit?.characterId, 64)
+  return roll && characterId ? { ...roll, characterId } : null
 }
 
 // ── CHECKING DEFENSE MESSAGES ─────────────────────────────────────────────────

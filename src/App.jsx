@@ -280,8 +280,10 @@ function App() {
 
   const navigate = (page) => setCurrentPage(page)
 
-  const handleSelectCharacter = (char) => {
-    setSelectedCharacter(char)
+  const handleSelectCharacter = async (char) => {
+    // The GM may have applied damage since this list was loaded
+    const { characters: latest } = await loadCharacters(user.id)
+    setSelectedCharacter(latest?.find(c => c._rowId === char._rowId) ?? char)
     setGmModeActive(false)
     setCurrentPage('sheet')
   }
@@ -368,6 +370,7 @@ const handleWizardComplete = async (newCharacter) => {
       setCurrentPage('bio')
     })
   }
+  // For the player's own character, resolves to true if it was saved
   const handleUpdateCharacter = (updated) => {
     setSelectedCharacter(updated)
     // If GM is editing someone else's character, save by owner
@@ -378,8 +381,9 @@ const handleWizardComplete = async (newCharacter) => {
         })
       })
     } else {
-      saveCharacter(updated, user.id).then(() => {
+      return saveCharacter(updated, user.id).then(result => {
         loadCharacters(user.id).then(({ characters }) => setCharacters(characters || []))
+        return !result?.error
       })
     }
   }
@@ -518,7 +522,7 @@ const handleWizardComplete = async (newCharacter) => {
       )}
       {/* For the character's own player, never a GM who has opened the sheet */}
       {isCharacterPage && !gmModeActive && selectedCharacter._rowId && (
-        <DefendPrompt key={selectedCharacter._rowId} character={selectedCharacter} />
+        <DefendPrompt key={selectedCharacter._rowId} character={selectedCharacter} onUpdateCharacter={handleUpdateCharacter} />
       )}
       {tourStep !== null && selectedCharacter && (
         <NewPlayerTour

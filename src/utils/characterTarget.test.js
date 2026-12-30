@@ -1,9 +1,11 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { DEFAULT_DEFENSE, characterTarget, cleanDefendAnswer, cleanDefendAsk, resolveDefense } from './characterTarget.js'
+import {
+  DEFAULT_DEFENSE, applyHit, changesSheet, characterTarget, cleanDefendAnswer, cleanDefendAsk, cleanHit, hitSummary, resolveDefense,
+} from './characterTarget.js'
 import { SHIELD_SLOT, rollCombat } from './combatRoll.js'
-import { resolveDamage } from './damageRoll.js'
+import { LOCATIONS, chooseLocation, resolveDamage, rollDamage } from './damageRoll.js'
 
 const armorTables = JSON.parse(readFileSync(new URL('../data/armor.json', import.meta.url), 'utf8'))
 
@@ -149,4 +151,69 @@ test('checks the player\'s answer', () => {
     withDefense({ stance: 'toString' }), withDefense({ stance: undefined }), withDefense({ ferocity: 'yes' }), withDefense({ ferocityLevel: 4 }),
   ]
   bad.forEach((item, i) => assert.equal(cleanDefendAnswer(item), null, `case ${i}`))
+})
+
+// ── APPLYING DAMAGE ───────────────────────────────────────────────────────────
+const maxHP = { torso: 20, head: 7, arm: 6, leg: 10 }
+const hitHand = (changes) => ({ location: null, hpLost: 0, breachesCaused: 0, shieldLost: 0, barrierLost: 0, tempLost: 0, ...changes })
+const apply = (character, ...hands) => applyHit({ character, stats: { hp: maxHP }, hands: hands.map(hitHand), armorTables })
+
+test('damage comes off each body part, starting from full HP if none is saved', () => {
+  const full = { rArm: 6, lArm: 6, rLeg: 10, lLeg: 10, torso: 20, head: 7 }
+  for (const [location, max] of Object.entries(full)) {
+    const { character, changes } = apply({ name: 'Bo' }, { location, hpLost: 4 })
+    assert.deepEqual(character.hp.current, { [location]: max - 4 })
+    assert.deepEqual(changes, [{ name: `${LOCATIONS[location]} HP`, from: max, to: max - 4 }])
+  }
+  assert.equal(apply({ hp: { current: { torso: 3 } } }, { location: 'torso', hpLost: 9 }).character.hp.current.torso, -6)
+  assert.equal(apply({ hp: { current: { torso: 0 } } }, { location: 'torso', hpLost: 2 }).character.hp.current.torso, -2)
+})
+
+test('both hands add up, and nothing else on the character changes', () => {
+  const before = { name: 'Bo', level: 5, hp: { current: { head: 5 }, tempHP: 1 }, armor: { torso: { type: 'CF', breaches: 1 }, head: { type: 'SM' } } }
+  const copy = structuredClone(before)
+  const { character, changes } = apply(before, { location: 'torso', hpLost: 3, breachesCaused: 2, tempLost: 1 }, { location: 'torso', hpLost: 5, breachesCaused: 1 })
+  assert.deepEqual(character, {
+    name: 'Bo', level: 5, hp: { current: { head: 5, torso: 12 }, tempHP: 0 }, armor: { torso: { type: 'CF', breaches: 4 }, head: { type: 'SM' } },
+  })
+  assert.deepEqual(before, copy)
+  assert.deepEqual(changes, [{ name: 'Temp HP', from: 1, to: 0 }, { name: 'Torso HP', from: 20, to: 12 }, { name: 'Torso breaches', from: 1, to: 4 }])
+})
+
+test('shield, Barrier and Temp HP stop at 0', () => {
+  const hurt = apply({ ...shielded, hp: { barrierHP: 4, tempHP: 2 } }, { shieldLost: 10, barrierLost: 9, tempLost: 2 })
+  assert.deepEqual([hurt.character.hp.shieldCurrent, hurt.character.hp.barrierHP, hurt.character.hp.tempHP], [25, 0, 0])
+  assert.equal(apply({ ...shielded, hp: { shieldCurrent: 6 } }, { shieldLost: 10 }).character.hp.shieldCurrent, 0)
+  assert.deepEqual(apply({ name: 'Bo' }, { shieldLost: 10 }).changes, [], 'the shield was put away')
+})
+
+test('applying a hit leaves the same defenses the damage roll worked out', () => {
+  const slot = { name: 'Claw', slotLabel: 'Claw', damageDie: '2d8', damage: 6, precision: 9, critDamage: 8, breaches: 2, armorBypass: 0 }
+  const stats = statsWith({ hp: maxHP })
+  for (let i = 0; i < 2000; i++) {
+    const character = {
+      name: 'Kara', armor: { shield: { type: 'SL' }, torso: { type: i % 2 ? 'CF' : 'CD', breaches: i % 3 } },
+      hp: { shieldCurrent: i % 15, barrierHP: i % 11, tempHP: i % 7 },
+    }
+    const target = targetOf(character, {}, stats)
+    let progress = rollDamage({ slots: [slot, slot, null, null, null], mainIndex: 0, offIndex: 1, target, mov: i % 9 })
+    while (progress.waiting) progress = chooseLocation(progress, 'torso')
+    const after = targetOf(applyHit({ character, stats, hands: progress.results, armorTables }).character, {}, stats)
+    for (const key of ['shieldHP', 'barrierHP', 'tempHP', 'breaches']) assert.deepEqual(after[key], progress.target[key], key)
+  }
+})
+
+test('sums up a hit, and knows when there is nothing to apply', () => {
+  const hands = [hitHand({ location: 'torso', hpLost: 6, breachesCaused: 2, barrierLost: 5 }), hitHand({ location: 'torso', hpLost: 1 })]
+  assert.equal(hitSummary(hands), 'Torso -7 HP, Torso AR -2, Barrier -5')
+  assert.equal(changesSheet(hands), true)
+  assert.equal(changesSheet([hitHand({ location: 'torso' })]), false)
+})
+
+test('checks a hit sent to a player', () => {
+  const slot = { name: 'Claw', damageDie: '1d8', damage: 0, precision: 0, critDamage: 8, breaches: 0, armorBypass: 0 }
+  const { results } = rollDamage({ slots: [slot], mainIndex: 0, target: targetOf({ name: 'Bo' }), roll: () => 8 })
+  const hit = { id: 'h', character: 'Goblin', target: 'Bo', mov: 0, rear: false, hands: results, characterId: 'b' }
+  assert.equal(cleanHit(hit).characterId, 'b')
+  for (const bad of [null, {}, { ...hit, characterId: 4 }, { ...hit, hands: [] }, { ...hit, hands: [{ ...results[0], hpLost: 900 }] }]) assert.equal(cleanHit(bad), null)
 })

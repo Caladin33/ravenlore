@@ -1,14 +1,20 @@
 import { useEffect, useState } from 'react'
+import armorTables from '../data/armor.json'
 import { calculate } from '../utils/calculator'
-import { useCampaignRolls, useDefendAsk } from '../utils/campaignRolls'
-import { DEFAULT_DEFENSE, resolveDefense } from '../utils/characterTarget'
+import { useCampaignRolls, useDefendAsk, useReceivedHits } from '../utils/campaignRolls'
+import { DEFAULT_DEFENSE, applyHit, resolveDefense } from '../utils/characterTarget'
 import { loadFerocity, rollCombat } from '../utils/combatRoll'
 import { HandResult, MovBanner } from './CombatRoller'
+import { DamageHand } from './DamageRoller'
 import DefenseForm from './DefenseForm'
 
-const panel = {
+const stack = {
   position: 'fixed', left: '50%', bottom: 12, transform: 'translateX(-50%)', zIndex: 900,
   width: 'min(560px, calc(100vw - 24px))', maxHeight: '80vh', overflowY: 'auto',
+  display: 'flex', flexDirection: 'column', gap: 10,
+}
+const panel = {
+  flexShrink: 0,
   background: 'var(--surface)', border: '2px solid var(--gold)', borderRadius: 8, padding: '14px 18px',
   boxShadow: '0 8px 40px rgba(0,0,0,.7)', fontFamily: 'Georgia, serif', color: 'var(--text2)',
 }
@@ -16,6 +22,7 @@ const button = {
   padding: '10px 16px', background: 'none', border: '1px solid var(--border)', color: 'var(--text2)',
   borderRadius: 5, cursor: 'pointer', fontFamily: 'Georgia, serif', fontSize: '.9rem',
 }
+const goldButton = { ...button, background: 'rgba(201,168,76,.15)', border: '1px solid var(--gold)', color: 'var(--gold2)' }
 const side = { margin: '10px 0 8px', fontSize: '.85rem', overflowWrap: 'anywhere' }
 const handRow = { display: 'flex', gap: 10, flexWrap: 'wrap' }
 
@@ -105,15 +112,88 @@ function AskPanel({ character, ask, startDefense, onDefend, markSeen, sendAnswer
   )
 }
 
-// Asks a player to defend when the GM attacks their character with an NPC.
+const APPLIED_SHOWS_MS = 2500
+
+function HitPanel({ character, hit, onUpdateCharacter, markHitSeen, finishHit, closeHit }) {
+  // 'open' | 'saving' | 'unsaved' (on screen, but not in the database) | 'applied'
+  const [step, setStep] = useState('open')
+  const [applied, setApplied] = useState(null) // what changed
+
+  // Tells the GM's app that this player is here, each time it asks
+  useEffect(() => { markHitSeen(hit.id) }, [hit.id, hit.offers, markHitSeen])
+  useEffect(() => {
+    if (step !== 'applied') return undefined
+    const timer = setTimeout(() => closeHit(hit.id), APPLIED_SHOWS_MS)
+    return () => clearTimeout(timer)
+  }, [step, hit.id, closeHit])
+
+  let outcome = null
+  try { outcome = applyHit({ character, stats: calculate(character), hands: hit.hands, armorTables }) }
+  catch (error) { console.error('Could not work out this hit:', error) }
+  const changes = applied ?? outcome?.changes ?? []
+
+  const save = async (updated) => {
+    setStep('saving')
+    let isSaved = false
+    try { isSaved = await onUpdateCharacter(updated) }
+    catch (error) { console.error('Error saving damage:', error) }
+    if (isSaved) finishHit(hit.id, 'applied')
+    setStep(isSaved ? 'applied' : 'unsaved')
+  }
+  const apply = () => {
+    setApplied(outcome.changes)
+    save(outcome.character)
+  }
+  const dismiss = () => {
+    finishHit(hit.id, 'dismissed')
+    closeHit(hit.id)
+  }
+
+  return (
+    <div role="dialog" aria-label={`${hit.character} hit you`} style={panel}>
+      <div aria-live="assertive" style={{ marginBottom: 8, fontSize: '1.15rem', color: 'var(--gold2)', overflowWrap: 'anywhere' }}>
+        {hit.character} hit you!
+      </div>
+      <div style={{ fontSize: '.85rem' }}>
+        {hit.hands.map((hand, i) => <DamageHand key={hand.hand} hand={hand} before={hit.hands[i - 1]} targetName={hit.target} compact />)}
+      </div>
+      <ul style={{ margin: '10px 0', paddingLeft: 20, color: 'var(--text)' }}>
+        {changes.map((change, i) => <li key={i}>{change.name}: {change.from} → {change.to}</li>)}
+      </ul>
+      {step === 'open' && !outcome && <div style={{ ...side, color: '#c94a4a' }}>Your sheet can't be read, so this can't be applied.</div>}
+      {step === 'saving' && <div role="status" style={side}>Saving…</div>}
+      {step === 'applied' && <div role="status" style={{ ...side, color: '#5cb85c' }}>✓ Applied</div>}
+      {step === 'unsaved' && (
+        <div role="status" style={{ ...side, color: '#c94a4a' }}>Your sheet changed, but it wasn't saved. Check your connection and save again.</div>
+      )}
+      <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+        {step === 'open' && outcome && <button type="button" onClick={apply} style={{ ...goldButton, flex: '1 1 160px', fontSize: '1rem' }}>Apply</button>}
+        {step === 'open' && <button type="button" onClick={dismiss} style={button}>Dismiss</button>}
+        {step === 'unsaved' && <button type="button" onClick={() => save(character)} style={{ ...goldButton, flex: '1 1 160px' }}>Save Again</button>}
+      </div>
+    </div>
+  )
+}
+
+// Asks a player to defend when the GM attacks their character with an NPC, and to apply the damage.
 // Stays on screen on every page of the character. Show it only to the character's player.
-export default function DefendPrompt({ character }) {
+// onUpdateCharacter: resolves to true if the character was saved
+export default function DefendPrompt({ character, onUpdateCharacter }) {
   const { ask, markSeen, sendAnswer, closeAsk } = useDefendAsk(character.campaignId, character._rowId)
+  const { hits, markHitSeen, finishHit, closeHit } = useReceivedHits(character.campaignId, character._rowId)
   const [lastDefense, setLastDefense] = useState(DEFAULT_DEFENSE)
 
-  if (!ask) return null
+  if (!ask && hits.length === 0) return null
   return (
-    <AskPanel key={ask.id} character={character} ask={ask} startDefense={lastDefense} onDefend={setLastDefense}
-      markSeen={markSeen} sendAnswer={sendAnswer} closeAsk={closeAsk} />
+    <div style={stack}>
+      {hits.map(hit => (
+        <HitPanel key={hit.id} character={character} hit={hit} onUpdateCharacter={onUpdateCharacter}
+          markHitSeen={markHitSeen} finishHit={finishHit} closeHit={closeHit} />
+      ))}
+      {ask && (
+        <AskPanel key={ask.id} character={character} ask={ask} startDefense={lastDefense} onDefend={setLastDefense}
+          markSeen={markSeen} sendAnswer={sendAnswer} closeAsk={closeAsk} />
+      )}
+    </div>
   )
 }

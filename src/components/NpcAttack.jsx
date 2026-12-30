@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react'
 import armorTables from '../data/armor.json'
 import { calculate } from '../utils/calculator'
-import { useAskToDefend, useCampaignRolls } from '../utils/campaignRolls'
-import { DEFAULT_DEFENSE, characterTarget, resolveDefense } from '../utils/characterTarget'
+import { useAskToDefend, useCampaignRolls, useSentHits } from '../utils/campaignRolls'
+import { DEFAULT_DEFENSE, changesSheet, characterTarget, hitSummary, resolveDefense } from '../utils/characterTarget'
 import { MAX_ACTIONS, MIN_ACTIONS, marginOfVictory, rollCombat } from '../utils/combatRoll'
 import { TARGET_FIELDS, npcSlots } from '../utils/targets'
 import { HandResult, MovBanner } from './CombatRoller'
@@ -53,16 +53,55 @@ function withChanges(target, changes) {
   return changed
 }
 
+// One hit on a character: who can apply it, and whether it has been
+// onApply: saves it to the character. onApplied: runs once it has been saved by anyone.
+export function HitStatus({ hit, onCheck, onApply, onDismiss, onRemove, onApplied }) {
+  const { status, target: name } = hit
+  useEffect(() => { if (status === 'applied') onApplied() }, [status, onApplied])
+
+  const text = {
+    checking: `Checking if ${name} is online…`,
+    player: `On ${name}'s screen, for them to apply.`,
+    gm: `${name} isn't online, so you can apply it.`,
+    unknown: `Couldn't check if ${name} is online. Check your connection.`,
+    saving: 'Saving…',
+    failed: `Couldn't confirm the save. Look at ${name}'s sheet before you try again.`,
+    applied: '✓ Applied',
+    dismissed: 'Dismissed',
+  }[status]
+  const color = status === 'applied' ? '#5cb85c' : ['failed', 'unknown'].includes(status) ? '#c94a4a' : 'var(--text3)'
+  const isDone = status === 'applied' || status === 'dismissed'
+
+  return (
+    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px 12px', alignItems: 'center', marginTop: 8, padding: '8px 10px', border: '1px solid var(--border2)', borderRadius: 6 }}>
+      <div style={{ flex: '1 1 200px', minWidth: 0, overflowWrap: 'anywhere' }}>
+        <div>{name}: {hitSummary(hit.hands)}</div>
+        <div role="status" style={{ color, fontSize: '.8rem' }}>{text}</div>
+      </div>
+      <div style={{ display: 'flex', gap: 6 }}>
+        {(status === 'gm' || status === 'failed') && (
+          <button type="button" onClick={onApply} style={{ ...smallButton, border: '1px solid var(--gold)', color: 'var(--gold2)' }}>
+            {status === 'gm' ? 'Apply' : 'Try Again'}
+          </button>
+        )}
+        {(status === 'player' || status === 'unknown') && <button type="button" onClick={onCheck} style={smallButton}>Check Again</button>}
+        {['gm', 'failed', 'unknown'].includes(status) && <button type="button" onClick={onDismiss} style={smallButton}>Dismiss</button>}
+        {isDone && <button type="button" onClick={onRemove} aria-label={`Clear hit on ${name}`} style={smallButton}>Clear</button>}
+      </div>
+    </div>
+  )
+}
+
 // The GM's attack panel for one NPC.
 // mode: 'combat' shows both rolls, 'damage' only the damage roll
 // win: a fight this NPC has just won, or null: { opponentId, mov, main, offhand }
-// loadCharacters: gets this campaign's characters again, straight from the database
+// loadCharacters: gets this campaign's characters again from the database, updating the list too
 export default function NpcAttack({ npc, mode, win, campaignId, targets, characters, loadCharacters, onClose }) {
   const { shareRoll } = useCampaignRolls(campaignId)
+  const { sendHit } = useSentHits(campaignId)
   const { isSeen, askToDefend, cancelAsk } = useAskToDefend(campaignId)
   const [opponentId, setOpponentId] = useState(win?.opponentId ?? '')
   const [hit, setHit] = useState(win ? { ...NO_HIT, mov: String(win.mov), main: win.main, offhand: win.offhand } : NO_HIT)
-  const [reloaded, setReloaded] = useState(null) // the opponent's newest sheet
   const [defense, setDefense] = useState(DEFAULT_DEFENSE)
   const [changes, setChanges] = useState({}) // one-time defense changes, as typed
   const [actions, setActions] = useState(npc.attack.actions)
@@ -80,8 +119,7 @@ export default function NpcAttack({ npc, mode, win, campaignId, targets, charact
 
   const others = targets.filter(t => t.id !== npc.id)
   const enemyNpc = others.find(t => t.id === opponentId) ?? null
-  const listed = characters.find(c => c._rowId === opponentId) ?? null
-  const character = listed && reloaded?._rowId === opponentId ? reloaded : listed
+  const character = characters.find(c => c._rowId === opponentId) ?? null
   const sheet = character && readSheet(character, defense)
   const target = enemyNpc ?? sheet?.target ?? null
   const attackSetup = npcSlots(npc)
@@ -109,7 +147,6 @@ export default function NpcAttack({ npc, mode, win, campaignId, targets, charact
       setProblem(`Couldn't load ${character.name}'s sheet, so nothing was rolled. Check your connection and try again.`)
       return null
     }
-    setReloaded(fresh)
     return read
   }
 
@@ -195,6 +232,11 @@ export default function NpcAttack({ npc, mode, win, campaignId, targets, charact
     }
     setChanges({})
     return changed
+  }
+
+  // Damage to a character is offered to their player to apply
+  const handleFinished = (rolled) => {
+    if (rolled.characterId && changesSheet(rolled.hands)) sendHit({ ...rolled, npcId: npc.id, character: npc.name })
   }
 
   const damageNote = problem
@@ -310,7 +352,7 @@ export default function NpcAttack({ npc, mode, win, campaignId, targets, charact
         </details>
       )}
 
-      <DamageRoller character={{ name: npc.name, campaignId }} stats={NPC_STATS} target={target} prepareTarget={prepareTarget} note={damageNote}
+      <DamageRoller character={{ name: npc.name, campaignId }} stats={NPC_STATS} target={target} prepareTarget={prepareTarget} onFinished={handleFinished} note={damageNote}
         slots={attackSetup.slots} mainIndex={attackSetup.mainIndex} offIndex={attackSetup.offIndex}
         waveRank={0} stoneRank={0} ferocityLevel={null} levelMissing={false}
         hit={hit} onHitChange={change => setHit({ ...hit, ...change })} />

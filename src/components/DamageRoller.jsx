@@ -95,9 +95,10 @@ function missingDamage(slot) {
 // hit: { mov, main, offhand } as typed, filled in by the last combat roll
 // prepareTarget: optional. Runs when Roll Damage is pressed and returns the target to
 //   use, or null to stop. For targets that must be loaded again first.
+// onFinished: optional. Gets each finished roll: { target, characterId, mov, rear, hands }
 // note: something the player should know about the MoV, or ''
 export default function DamageRoller({
-  character, stats, target, prepareTarget, note, slots, mainIndex, offIndex, waveRank, stoneRank, ferocityLevel, levelMissing, hit, onHitChange,
+  character, stats, target, prepareTarget, onFinished, note, slots, mainIndex, offIndex, waveRank, stoneRank, ferocityLevel, levelMissing, hit, onHitChange,
 }) {
   const { shareDamage } = useCampaignRolls(character.campaignId)
   const [rear, setRear] = useState(false)
@@ -128,7 +129,9 @@ export default function DamageRoller({
   const update = (next) => {
     setAttack(next)
     if (!next.progress.waiting) {
-      shareDamage(character.name, { target: next.targetName, mov: next.mov, rear: next.rear, hands: next.progress.results })
+      const result = { target: next.targetName, mov: next.mov, rear: next.rear, hands: next.progress.results }
+      shareDamage(character.name, result)
+      onFinished?.({ ...result, characterId: next.characterId })
     }
   }
   const handleRoll = async () => {
@@ -146,7 +149,7 @@ export default function DamageRoller({
       hasCommittedStrikes: stats.committedStrikesRank > 0,
       hasForm: Boolean(stats.activeForm),
     })
-    update({ progress, targetName: against.name, mov, rear })
+    update({ progress, targetName: against.name, characterId: against.characterId ?? null, mov, rear })
   }
   const pick = (location) => update({ ...attack, progress: chooseLocation(attack.progress, location) })
 

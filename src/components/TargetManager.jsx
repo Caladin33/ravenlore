@@ -1,8 +1,12 @@
-import { useState } from 'react'
-import { useCampaignRolls, useCampaignTargets } from '../utils/campaignRolls'
+import { useCallback, useState } from 'react'
+import { saveCharacterByOwner } from '../characterDB'
+import armorTables from '../data/armor.json'
+import { calculate } from '../utils/calculator'
+import { useCampaignRolls, useCampaignTargets, useSentHits } from '../utils/campaignRolls'
+import { applyHit } from '../utils/characterTarget'
 import { MAX_TARGETS, blankTarget, copyTarget } from '../utils/targets'
 import ConfirmModal from './ConfirmModal'
-import NpcAttack from './NpcAttack'
+import NpcAttack, { HitStatus } from './NpcAttack'
 import TargetEditor from './TargetEditor'
 
 const box = {
@@ -55,10 +59,13 @@ function lastWin(npc, rolls, opponents) {
 }
 
 // The GM's targets for one campaign
-// characters: the campaign's characters; loadCharacters: gets them again from the database
+// characters: the campaign's characters
+// loadCharacters(campaignId): gets them again from the database, updating the list too
 export default function TargetManager({ campaignId, title = 'Targets', characters, loadCharacters }) {
   const { targets, status, isSaved, isSent, setTargets } = useCampaignTargets(campaignId)
   const { rolls } = useCampaignRolls(campaignId)
+  const { sentHits, checkHit, applyHit: applySentHit, dismissHit, removeHit } = useSentHits(campaignId)
+  const reload = useCallback(() => loadCharacters(campaignId), [campaignId, loadCharacters])
   const [attacking, setAttacking] = useState(null) // the open attack panel: { id, mode, win }
   const [usedWins, setUsedWins] = useState([]) // roll ids already sent to the Damage button
   const [editing, setEditing] = useState(null) // the target in the form
@@ -81,6 +88,15 @@ export default function TargetManager({ campaignId, title = 'Targets', character
     setTargets(targets.filter(t => t.id !== deleting.id))
     if (editing?.id === deleting.id) setEditing(null)
     setDeleting(null)
+  }
+
+  // For a player who isn't online. Starts from the newest copy of their character.
+  const saveHit = async (hit) => {
+    const fresh = (await reload()).find(c => c._rowId === hit.characterId)
+    if (!fresh) return false
+    const { character } = applyHit({ character: fresh, stats: calculate(fresh), hands: hit.hands, armorTables })
+    const { error } = await saveCharacterByOwner(character, fresh._ownerId)
+    return !error
   }
 
   const opponents = [...targets, ...characters.map(c => ({ id: c._rowId, name: c.name }))]
@@ -145,8 +161,12 @@ export default function TargetManager({ campaignId, title = 'Targets', character
           {editing?.id === target.id && <div style={{ marginTop: 8 }}>{form}</div>}
           {attacking?.id === target.id && target.attack && (
             <NpcAttack key={attacking.win?.rollId ?? ''} npc={target} mode={attacking.mode} win={attacking.win} campaignId={campaignId}
-              targets={targets} characters={characters} loadCharacters={loadCharacters} onClose={() => setAttacking(null)} />
+              targets={targets} characters={characters} loadCharacters={reload} onClose={() => setAttacking(null)} />
           )}
+          {sentHits.filter(hit => hit.npcId === target.id).map(hit => (
+            <HitStatus key={hit.id} hit={hit} onCheck={() => checkHit(hit.id)} onApply={() => applySentHit(hit.id, () => saveHit(hit))}
+              onDismiss={() => dismissHit(hit.id)} onRemove={() => removeHit(hit.id)} onApplied={reload} />
+          ))}
         </div>
         )
       })}

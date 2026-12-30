@@ -1,9 +1,9 @@
-// Live combat rolls, damage rolls, targets and requests to defend for a campaign, sent with Supabase Broadcast.
+// Live combat rolls, damage rolls, targets, requests to defend and hits to apply, sent with Supabase Broadcast.
 // Rolls live in memory and are gone after a reload. Targets are saved only in the
 // GM's browser, which sends them to players when they change or a player asks.
 import { useCallback, useEffect, useSyncExternalStore } from 'react'
 import { supabase } from '../supabase'
-import { cleanDefendAnswer, cleanDefendAsk } from './characterTarget'
+import { cleanDefendAnswer, cleanDefendAsk, cleanHit } from './characterTarget'
 import { cleanCombatRoll } from './combatRoll'
 import { cleanDamageRoll } from './damageRoll'
 import { cleanTargetList, loadTargetList, newId, saveTargetList, targetsKey } from './targets'
@@ -18,9 +18,17 @@ const ASK_DEFEND_EVENT = 'defend-ask'
 const DEFEND_SEEN_EVENT = 'defend-seen'
 const DEFEND_ANSWER_EVENT = 'defend-answer'
 const DEFEND_CANCEL_EVENT = 'defend-cancel'
+// An NPC's damage to a character: the GM offers it, the player's app says it was seen, and
+// says when the player applied or dismissed it. If nobody is there, the GM's app takes it back.
+const HIT_EVENT = 'hit'
+const HIT_SEEN_EVENT = 'hit-seen'
+const HIT_DONE_EVENT = 'hit-done'
+const HIT_CANCEL_EVENT = 'hit-cancel'
 const MAX_ROLLS = 50
 // No reply in this time means the player doesn't have the character open
 const SEEN_TIMEOUT_MS = 3000
+// The GM can apply a hit this long after a check before the player is looked for again
+const CHECK_LASTS_MS = 5000
 // Keep the channel briefly after its last user leaves, so moving between
 // pages doesn't drop and rejoin it.
 const RELEASE_DELAY_MS = 5000
@@ -29,7 +37,7 @@ const REPLY_DELAY_MS = 500
 const ONE_DAY_MS = 24 * 60 * 60 * 1000
 
 const NO_TARGETS = { updatedAt: 0, targets: [] }
-const EMPTY = { rolls: [], status: 'none', targetList: NO_TARGETS, targetsSaved: true, targetsSent: true, asks: [], isAskSeen: false }
+const EMPTY = { rolls: [], status: 'none', targetList: NO_TARGETS, targetsSaved: true, targetsSent: true, asks: [], isAskSeen: false, hits: [], sentHits: [] }
 
 // Anyone on the channel can send anything, so every roll is checked and rebuilt.
 // Each kind has its own event and check, and all share one feed.
@@ -51,6 +59,8 @@ function getStore(campaignId) {
       // ignores lists sent by anyone else
       ownsTargets: saved !== null,
       pendingAsk: null, // the GM's open request: { id, timer, finish }
+      hitChecks: new Map(), // the GM's open checks: hit id -> finish(isOnline)
+      handledHits: new Map(), // the player's finished hits: hit id -> outcome
       listeners: new Set(),
       snapshot: { ...EMPTY, status: 'connecting', targetList: saved ?? NO_TARGETS },
     })
@@ -182,6 +192,89 @@ function closeAsk(store, id) {
   if (store.snapshot.asks.some(a => a.id === id)) update(store, { asks: store.snapshot.asks.filter(a => a.id !== id) })
 }
 
+// ── APPLYING NPC DAMAGE ───────────────────────────────────────────────────────
+// Whoever has the character open must save the damage. The app saves whole characters,
+// so if the GM saved it, the player's next change would undo it.
+
+// GM's list. status: 'checking' | 'player' (on their screen) | 'gm' (nobody is there)
+//   | 'unknown' (couldn't check) | 'saving' | 'failed' | 'applied' | 'dismissed'
+function setSentHit(store, id, change) {
+  update(store, { sentHits: store.snapshot.sentHits.map(hit => (hit.id === id ? { ...hit, ...change } : hit)) })
+}
+
+function sendHit(store, { npcId, ...result }) {
+  const hit = cleanHit({ ...result, id: newId() })
+  if (!hit) { console.error('Hit could not be sent: unexpected format'); return }
+  update(store, { sentHits: [{ ...hit, npcId, status: 'checking', checkedAt: 0 }, ...store.snapshot.sentHits].slice(0, MAX_ROLLS) })
+  offerHit(store, hit.id)
+}
+
+// Resolves to 'player', 'gm' or 'unknown'
+function offerHit(store, id) {
+  const hit = cleanHit(store.snapshot.sentHits.find(h => h.id === id)) // without the GM's own fields
+  setSentHit(store, id, { status: 'checking' })
+  return new Promise(resolve => {
+    const finish = (status) => {
+      if (store.hitChecks.get(id) !== finish) return
+      clearTimeout(timer)
+      store.hitChecks.delete(id)
+      if (status !== 'player') send(store, HIT_CANCEL_EVENT, { id })
+      setSentHit(store, id, { status, checkedAt: Date.now() })
+      resolve(status)
+    }
+    const timer = setTimeout(() => finish('gm'), SEEN_TIMEOUT_MS)
+    store.hitChecks.set(id, finish)
+    send(store, HIT_EVENT, hit).then(isSent => { if (!isSent) finish('unknown') })
+  })
+}
+
+// save: writes the damage to the character and resolves to true if it worked
+async function applySentHit(store, id, save) {
+  const { checkedAt } = store.snapshot.sentHits.find(h => h.id === id)
+  // The player may have opened the character since the last check
+  if (Date.now() - checkedAt > CHECK_LASTS_MS && await offerHit(store, id) !== 'gm') return
+  setSentHit(store, id, { status: 'saving' })
+  let isSaved = false
+  try { isSaved = await save() }
+  catch (error) { console.error('Error applying damage:', error) }
+  setSentHit(store, id, { status: isSaved ? 'applied' : 'failed' })
+}
+
+function receiveHitDone(store, payload) {
+  const { id, outcome } = payload ?? {}
+  if (outcome !== 'applied' && outcome !== 'dismissed') return
+  closeHit(store, id) // the same character can be open on two devices
+  store.hitChecks.get(id)?.('player')
+  if (store.snapshot.sentHits.some(hit => hit.id === id && hit.status === 'player')) setSentHit(store, id, { status: outcome })
+}
+
+// Player: the GM may offer the same hit again to see if anyone is still there
+function receiveHit(store, payload) {
+  const hit = cleanHit(payload)
+  if (!hit) return
+  const outcome = store.handledHits.get(hit.id)
+  if (outcome) {
+    send(store, HIT_DONE_EVENT, { id: hit.id, outcome })
+    return
+  }
+  const { hits } = store.snapshot
+  const known = hits.find(h => h.id === hit.id)
+  update(store, {
+    hits: known
+      ? hits.map(h => (h === known ? { ...h, offers: h.offers + 1 } : h))
+      : [...hits, { ...hit, offers: 1 }].slice(-MAX_ROLLS),
+  })
+}
+
+function finishHit(store, id, outcome) {
+  store.handledHits.set(id, outcome)
+  send(store, HIT_DONE_EVENT, { id, outcome })
+}
+
+function closeHit(store, id) {
+  if (store.snapshot.hits.some(h => h.id === id)) update(store, { hits: store.snapshot.hits.filter(h => h.id !== id) })
+}
+
 // ── CHANNEL ───────────────────────────────────────────────────────────────────
 
 function openChannel(store) {
@@ -201,6 +294,10 @@ function openChannel(store) {
     .on('broadcast', { event: DEFEND_SEEN_EVENT }, ({ payload }) => receiveSeen(store, payload))
     .on('broadcast', { event: DEFEND_ANSWER_EVENT }, ({ payload }) => receiveAnswer(store, payload))
     .on('broadcast', { event: DEFEND_CANCEL_EVENT }, ({ payload }) => closeAsk(store, payload?.id))
+    .on('broadcast', { event: HIT_EVENT }, ({ payload }) => receiveHit(store, payload))
+    .on('broadcast', { event: HIT_SEEN_EVENT }, ({ payload }) => store.hitChecks.get(payload?.id)?.('player'))
+    .on('broadcast', { event: HIT_DONE_EVENT }, ({ payload }) => receiveHitDone(store, payload))
+    .on('broadcast', { event: HIT_CANCEL_EVENT }, ({ payload }) => closeHit(store, payload?.id))
     .subscribe((status) => {
       if (store.channel !== channel) return
       const isLive = status === 'SUBSCRIBED'
@@ -319,4 +416,31 @@ export function useDefendAsk(campaignId, characterId) {
   const close = useCallback((id) => closeAsk(getStore(campaignId), id), [campaignId])
 
   return { ask: asks.find(a => a.characterId === characterId) ?? null, markSeen, sendAnswer, closeAsk: close }
+}
+
+// GM's side: damage waiting to be applied to characters
+export function useSentHits(campaignId) {
+  const { sentHits } = useCampaignSnapshot(campaignId)
+
+  const sendOne = useCallback((hit) => sendHit(getStore(campaignId), hit), [campaignId])
+  const check = useCallback((id) => offerHit(getStore(campaignId), id), [campaignId])
+  const apply = useCallback((id, save) => applySentHit(getStore(campaignId), id, save), [campaignId])
+  const dismiss = useCallback((id) => setSentHit(getStore(campaignId), id, { status: 'dismissed' }), [campaignId])
+  const remove = useCallback((id) => {
+    const store = getStore(campaignId)
+    update(store, { sentHits: store.snapshot.sentHits.filter(hit => hit.id !== id) })
+  }, [campaignId])
+
+  return { sentHits, sendHit: sendOne, checkHit: check, applyHit: apply, dismissHit: dismiss, removeHit: remove }
+}
+
+// Player's side: damage to this character that hasn't been applied or dismissed
+export function useReceivedHits(campaignId, characterId) {
+  const { hits } = useCampaignSnapshot(campaignId)
+
+  const markSeen = useCallback((id) => { send(getStore(campaignId), HIT_SEEN_EVENT, { id }) }, [campaignId])
+  const finish = useCallback((id, outcome) => finishHit(getStore(campaignId), id, outcome), [campaignId])
+  const close = useCallback((id) => closeHit(getStore(campaignId), id), [campaignId])
+
+  return { hits: hits.filter(hit => hit.characterId === characterId), markHitSeen: markSeen, finishHit: finish, closeHit: close }
 }
