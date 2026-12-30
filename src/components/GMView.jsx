@@ -3,6 +3,7 @@ import { useState, useEffect } from 'react'
 import { loadCampaignCharacters, loadAllCampaignCharacters, saveCharacterByOwner, resolvePending } from '../characterDB'
 import druidFormsData from '../data/druidForms.json'
 import RollFeed from './RollFeed'
+import TargetManager from './TargetManager'
 // ── STYLES ────────────────────────────────────────────────────────────────────
 const surface = { background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 8, padding: '14px 18px' }
 const lbl = { fontSize: '.58rem', letterSpacing: '.16em', color: 'var(--text3)', textTransform: 'uppercase', fontFamily: 'Georgia, serif', display: 'block', marginBottom: 3 }
@@ -496,7 +497,12 @@ export default function GMView({ userId, isSuperuser, onBack, onOpenAsGM, onOpen
             </button>
           </div>
         </div>
-        {myCampaigns.map(({ campaign }) => <RollFeed key={campaign.id} campaignId={campaign.id} title={`${campaign.name} Rolls`} />)}
+        {myCampaigns.map(({ campaign }) => (
+          <div key={campaign.id} style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <RollFeed campaignId={campaign.id} title={`${campaign.name} Rolls`} />
+            <TargetManager campaignId={campaign.id} title={`${campaign.name} Targets`} />
+          </div>
+        ))}
         <BucketSection
           title="My Campaigns"
           color="var(--gold)"
@@ -569,6 +575,7 @@ export default function GMView({ userId, isSuperuser, onBack, onOpenAsGM, onOpen
       )}
 
       {activeCampaign && <RollFeed campaignId={activeCampaign} />}
+      {activeCampaign && <TargetManager key={activeCampaign} campaignId={activeCampaign} />}
 
       {/* Character list */}
       {campaigns.length === 0 ? (

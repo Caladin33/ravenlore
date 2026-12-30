@@ -1,16 +1,24 @@
-// Live combat rolls for a campaign, sent with Supabase Broadcast.
-// Nothing is stored: rolls live in memory and are gone after a reload.
+// Live combat rolls and targets for a campaign, sent with Supabase Broadcast.
+// Rolls live in memory and are gone after a reload. Targets are saved only in the
+// GM's browser, which sends them to players when they change or a player asks.
 import { useCallback, useEffect, useSyncExternalStore } from 'react'
 import { supabase } from '../supabase'
 import { MAX_ACTIONS, dieSides } from './combatRoll'
+import { cleanTargetList, loadTargetList, newId, saveTargetList, targetsKey } from './targets'
 
 const ROLL_EVENT = 'combat-roll'
+const TARGETS_EVENT = 'targets'
+const ASK_TARGETS_EVENT = 'ask-targets'
 const MAX_ROLLS = 50
 // Keep the channel briefly after its last user leaves, so moving between
 // pages doesn't drop and rejoin it.
 const RELEASE_DELAY_MS = 5000
+// Many players can ask at once after a dropout; one reply covers them all
+const REPLY_DELAY_MS = 500
+const ONE_DAY_MS = 24 * 60 * 60 * 1000
 
-const EMPTY = { rolls: [], status: 'none' }
+const NO_TARGETS = { updatedAt: 0, targets: [] }
+const EMPTY = { rolls: [], status: 'none', targetList: NO_TARGETS, targetsSaved: true, targetsSent: true }
 
 // ── ROLL CHECKING ─────────────────────────────────────────────────────────────
 // Anyone on the channel can send anything, so every roll is rebuilt from known
@@ -62,10 +70,6 @@ function cleanRoll(roll) {
   }
 }
 
-function newRollId() {
-  return Array.from(crypto.getRandomValues(new Uint32Array(4)), n => n.toString(16).padStart(8, '0')).join('')
-}
-
 // ── ONE SHARED CHANNEL PER CAMPAIGN ───────────────────────────────────────────
 // supabase.channel() returns the existing channel for a repeated topic, even one
 // that is closing. So everything on the page shares one, and a new one is opened
@@ -75,9 +79,14 @@ const stores = new Map()
 
 function getStore(campaignId) {
   if (!stores.has(campaignId)) {
+    const saved = loadTargetList(campaignId)
     stores.set(campaignId, {
-      campaignId, users: 0, channel: null, closing: false, releaseTimer: null,
-      listeners: new Set(), snapshot: { rolls: [], status: 'connecting' },
+      campaignId, users: 0, channel: null, closing: false, releaseTimer: null, replyTimer: null,
+      // The browser that edits the targets owns them: it answers players, and
+      // ignores lists sent by anyone else
+      ownsTargets: saved !== null,
+      listeners: new Set(),
+      snapshot: { ...EMPTY, status: 'connecting', targetList: saved ?? NO_TARGETS },
     })
   }
   return stores.get(campaignId)
@@ -94,6 +103,57 @@ function addRoll(store, roll) {
   update(store, { rolls: [roll, ...rolls].slice(0, MAX_ROLLS) })
 }
 
+// ── TARGETS ───────────────────────────────────────────────────────────────────
+
+async function sendTargets(store) {
+  const { channel, snapshot: { status, targetList } } = store
+  let outcome
+  if (channel && status === 'live') {
+    try { outcome = await channel.send({ type: 'broadcast', event: TARGETS_EVENT, payload: targetList }) }
+    catch (error) { console.error('Error sharing targets:', error) }
+  }
+  // Skip if the list changed again while this was sending
+  if (store.snapshot.targetList === targetList) update(store, { targetsSent: outcome === 'ok' })
+}
+
+function replyWithTargets(store) {
+  if (!store.ownsTargets || store.replyTimer) return
+  store.replyTimer = setTimeout(() => {
+    store.replyTimer = null
+    sendTargets(store)
+  }, REPLY_DELAY_MS)
+}
+
+function receiveTargets(store, payload) {
+  if (store.ownsTargets) return
+  const list = cleanTargetList(payload)
+  // The newest list wins. A date far in the future would block every later one.
+  if (!list || list.updatedAt <= store.snapshot.targetList.updatedAt || list.updatedAt > Date.now() + ONE_DAY_MS) return
+  update(store, { targetList: list })
+}
+
+function setTargets(campaignId, targets) {
+  const store = getStore(campaignId)
+  const updatedAt = Math.max(Date.now(), store.snapshot.targetList.updatedAt + 1)
+  const list = cleanTargetList({ updatedAt, targets })
+  store.ownsTargets = true
+  update(store, { targetList: list, targetsSaved: saveTargetList(campaignId, list) })
+  sendTargets(store)
+}
+
+// Keeps two tabs open in the GM's browser in step
+window.addEventListener('storage', ({ key }) => {
+  for (const store of stores.values()) {
+    if (key !== targetsKey(store.campaignId)) continue
+    const saved = loadTargetList(store.campaignId)
+    if (!saved || saved.updatedAt <= store.snapshot.targetList.updatedAt) continue
+    store.ownsTargets = true
+    update(store, { targetList: saved })
+  }
+})
+
+// ── CHANNEL ───────────────────────────────────────────────────────────────────
+
 function openChannel(store) {
   if (store.channel || store.closing) return
   update(store, { status: 'connecting' })
@@ -107,9 +167,15 @@ function openChannel(store) {
       const roll = cleanRoll(payload)
       if (roll) addRoll(store, { ...roll, receivedAt: Date.now(), delivery: 'received' })
     })
+    .on('broadcast', { event: TARGETS_EVENT }, ({ payload }) => receiveTargets(store, payload))
+    .on('broadcast', { event: ASK_TARGETS_EVENT }, () => replyWithTargets(store))
     .subscribe((status) => {
       if (store.channel !== channel) return
-      update(store, { status: status === 'SUBSCRIBED' ? 'live' : 'offline' })
+      const isLive = status === 'SUBSCRIBED'
+      update(store, { status: isLive ? 'live' : 'offline' })
+      if (!isLive) return
+      if (store.ownsTargets) sendTargets(store)
+      else channel.send({ type: 'broadcast', event: ASK_TARGETS_EVENT, payload: {} })
     })
 }
 
@@ -139,7 +205,7 @@ function connect(campaignId) {
 
 async function shareRoll(campaignId, character, result) {
   const store = getStore(campaignId)
-  const roll = cleanRoll({ ...result, id: newRollId(), character })
+  const roll = cleanRoll({ ...result, id: newId(), character })
   if (!roll) { console.error('Combat roll could not be shared: unexpected format'); return }
 
   const { channel } = store
@@ -161,8 +227,7 @@ export function useCampaignConnection(campaignId) {
   useEffect(() => (campaignId ? connect(campaignId) : undefined), [campaignId])
 }
 
-// status: 'none' (no campaign) | 'connecting' | 'live' | 'offline'
-export function useCampaignRolls(campaignId) {
+function useCampaignSnapshot(campaignId) {
   useCampaignConnection(campaignId)
 
   const subscribe = useCallback((listener) => {
@@ -172,11 +237,27 @@ export function useCampaignRolls(campaignId) {
     return () => listeners.delete(listener)
   }, [campaignId])
   const getSnapshot = () => (campaignId ? getStore(campaignId).snapshot : EMPTY)
-  const { rolls, status } = useSyncExternalStore(subscribe, getSnapshot)
+  return useSyncExternalStore(subscribe, getSnapshot)
+}
+
+// status: 'none' (no campaign) | 'connecting' | 'live' | 'offline'
+export function useCampaignRolls(campaignId) {
+  const { rolls, status } = useCampaignSnapshot(campaignId)
 
   const share = useCallback((character, result) => {
     if (campaignId) shareRoll(campaignId, character, result)
   }, [campaignId])
 
   return { rolls, status, shareRoll: share }
+}
+
+// Only the GM's list should call setTargets: it makes this browser the owner
+export function useCampaignTargets(campaignId) {
+  const { targetList, status, targetsSaved, targetsSent } = useCampaignSnapshot(campaignId)
+
+  const set = useCallback((targets) => {
+    if (campaignId) setTargets(campaignId, targets)
+  }, [campaignId])
+
+  return { targets: targetList.targets, status, isSaved: targetsSaved, isSent: targetsSent, setTargets: set }
 }
