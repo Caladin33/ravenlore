@@ -1,9 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  MAX_TARGETS, NPC_TYPES, blankTarget, cleanTarget, cleanTargetList, copyTarget, loadTargetList,
-  npcTarget, saveTargetList, targetsKey,
+  MAX_TARGETS, NPC_TYPES, blankAttack, blankHand, blankTarget, cleanTarget, cleanTargetList, copyTarget,
+  loadTargetList, npcSlots, npcTarget, saveTargetList, targetsKey,
 } from './targets.js'
+import { rollCombat } from './combatRoll.js'
 import { rollDamage } from './damageRoll.js'
 
 const goblin = (changes) => ({ ...blankTarget(), name: 'Goblin', ...changes })
@@ -29,6 +30,69 @@ test('NPC types follow the NPC Creator formulas', () => {
       assert.deepEqual(cleanTarget(npc), npc)
     }
   }
+})
+
+test('NPC attack stats follow the NPC Creator formulas', () => {
+  // [combat die, expertise, damage die, damage, precision, breaches], main weapon, offhand
+  const expected = {
+    beast:  { 1: ['d10', 6, '1d8', 0, 5, 0],   10: ['d10', 20, '1d8', 3, 10, 0],  hands: ['Bite', undefined] },
+    cat:    { 1: ['d10', 6, '1d6', 0, 5, 0],   10: ['d10', 20, '1d6', 3, 10, 0],  hands: ['Left Claw', 'Right Claw'] },
+    sneaky: { 1: ['d10', 6, '1d4', 0, 5, 1],   10: ['d10', 20, '1d4', 3, 10, 1],  hands: ['Right Dagger', 'Left Dagger'] },
+    tank:   { 1: ['d10', 4, '1d8', 0, 0, 2],   10: ['d10', 18, '1d8', 3, 2, 2],   hands: ['Long Sword', undefined] },
+    basher: { 1: ['d8', 4, '1d12', 10, 0, 3],  10: ['d8', 18, '1d12', 15, 2, 3],  hands: ['Great Sword', undefined] },
+    archer: { 1: ['d10', 5, '1d8', 0, 0, 0],   10: ['d10', 5, '1d8', 2, 2, 0],    hands: ['Bow', undefined] },
+    ace:    { 1: ['d10', 9, '1d8', 0, 0, 0],   10: ['d10', 9, '1d8', 3, 3, 0],    hands: ['Bow', undefined] },
+    spear:  { 1: ['d10', 5, '1d8', 0, 0, 1],   10: ['d10', 19, '1d8', 3, 2, 1],   hands: ['Spear', undefined] },
+  }
+  assert.deepEqual(Object.keys(NPC_TYPES), Object.keys(expected))
+  for (const [type, { hands, ...levels }] of Object.entries(expected)) {
+    for (const [level, stats] of Object.entries(levels)) {
+      const { main, offhand, ...shared } = npcTarget(type, Number(level)).attack
+      assert.deepEqual([main.name, offhand?.name], hands, type)
+      assert.deepEqual(shared, { actions: 3, movDamageRate: 0.25, movPrecisionRate: 0.5, movBypassRate: 0 })
+      for (const hand of [main, offhand].filter(Boolean)) {
+        assert.deepEqual([hand.combatDie, hand.expertise, hand.damageDie, hand.damage, hand.precision, hand.breaches], stats, `${type} ${level}`)
+        assert.equal(hand.critNumber, 2 * Number(hand.combatDie.slice(1)))
+        assert.equal(hand.critDamage, Number(hand.damageDie.slice(2)))
+        assert.equal(hand.armorBypass, 0)
+      }
+    }
+  }
+})
+
+test('an NPC can roll combat and damage with the same rules as a player', () => {
+  const npc = npcTarget('sneaky', 10)
+  const fixed = (...values) => () => values.shift()
+  const combat = rollCombat({ ...npcSlots(npc), actions: npc.attack.actions, roll: fixed(3, 8, 5, 10, 1, 10) })
+  assert.deepEqual(combat.hands.map(h => [h.label, h.total, h.isCrit]), [['Left Dagger', 33, false], ['Right Dagger', 40, true]])
+
+  const { results } = rollDamage({ ...npcSlots(npc), target: goblin({ evasion: 15 }), mov: 7, mainCrits: 1, roll: fixed(4, 2, 5, 4) })
+  // Precision 10 + floor(7 x .5), damage die + 3 + floor(7 x .25), crit 4
+  assert.deepEqual(results.map(r => [r.precision, r.damage.total, r.location, r.breachesCaused]), [[13, 6, 'torso', 1], [13, 12, 'torso', 1]])
+
+  const single = rollCombat({ ...npcSlots(npcTarget('tank', 3)), roll: () => 5 })
+  assert.deepEqual(single.hands.map(h => h.label), ['Long Sword'])
+  assert.equal(npcSlots(goblin()), null)
+})
+
+test('checking attack stats: old targets are kept, bad stats are not', () => {
+  const { attack, ...old } = goblin()
+  assert.equal(attack, null)
+  assert.deepEqual(cleanTarget(old), goblin({ id: old.id }))
+
+  const withAttack = (change) => goblin({ attack: { ...blankAttack(), ...change } })
+  const withMain = (change) => withAttack({ main: { ...blankHand('Club'), ...change } })
+  const good = withAttack({ actions: 0, movDamageRate: 0.3, offhand: blankHand('Dagger') })
+  assert.deepEqual(cleanTarget(good), good)
+  assert.equal('extra' in cleanTarget(withMain({ extra: 1 })).attack.main, false)
+
+  const bad = [
+    goblin({ attack: 'x' }), withAttack({ actions: 7 }), withAttack({ actions: 1.5 }), withAttack({ movDamageRate: -1 }),
+    withAttack({ movPrecisionRate: '0.5' }), withAttack({ main: null }), withAttack({ offhand: {} }), withMain({ name: ' ' }),
+    withMain({ combatDie: '10' }), withMain({ combatDie: 'd0' }), withMain({ damageDie: 'd8' }), withMain({ damageDie: 8 }),
+    withMain({ damageDie: '1d8+2' }), withMain({ expertise: NaN }), withMain({ breaches: -1 }),
+  ]
+  bad.forEach((item, i) => assert.equal(cleanTarget(item), null, `case ${i}`))
 })
 
 test('NPC types reject a bad type or level', () => {

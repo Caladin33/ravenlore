@@ -1,5 +1,6 @@
-// Targets for damage rolls: defense stats only, for monsters and NPCs.
+// Targets: defense and attack stats for monsters and NPCs.
 // The GM's list is saved in the GM's browser and shared live. Nothing goes to the database.
+import { DEFAULT_ACTIONS, MAX_ACTIONS, MIN_ACTIONS } from './combatRoll.js'
 import { LOCATIONS } from './damageRoll.js'
 
 export const MAX_TARGETS = 30
@@ -20,6 +21,29 @@ export const TARGET_FIELDS = {
 }
 export const PART_RANGE = { min: 0, max: 999 } // AR and breaches for each body part
 
+// Attack stats for each hand, with the same names as calculate()'s melee slots
+export const HAND_FIELDS = {
+  expertise:   { label: 'Expertise', min: -99, max: 999 },
+  damage:      { label: 'Damage bonus', min: -99, max: 999 },
+  precision:   { label: 'Precision', min: -99, max: 99 },
+  critNumber:  { label: 'Crit number', min: 0, max: 999 }, // 0 = never crits
+  critDamage:  { label: 'Crit damage', min: 0, max: 999 },
+  breaches:    { label: 'Breaches', min: 0, max: 99 },
+  armorBypass: { label: 'Armor bypass', min: 0, max: 999 },
+}
+export const HAND_DICE = {
+  combatDie: { label: 'Combat die', pattern: /^d[1-9]\d{0,2}$/ },             // d10
+  damageDie: { label: 'Damage die', pattern: /^[1-9]\d?d[1-9]\d{0,2}$/ },     // 1d8
+}
+// Shared by both hands: how much each point of MoV adds
+export const RATE_FIELDS = {
+  movDamageRate:    { label: 'MoV damage rate' },
+  movPrecisionRate: { label: 'MoV precision rate' },
+  movBypassRate:    { label: 'MoV bypass rate' },
+}
+export const RATE_RANGE = { min: 0, max: 9.99 }
+export const ACTIONS_RANGE = { min: MIN_ACTIONS, max: MAX_ACTIONS }
+
 const isWhole = (value, { min, max }) => Number.isInteger(value) && value >= min && value <= max
 const everyPart = (value) => Object.fromEntries(Object.keys(LOCATIONS).map(part => [part, value]))
 
@@ -34,34 +58,111 @@ export function blankTarget() {
     ...Object.fromEntries(Object.keys(TARGET_FIELDS).map(field => [field, 0])),
     ar: everyPart(0),
     breaches: everyPart(0),
+    attack: null, // null = can't attack or fight back
   }
 }
 
+export function blankHand(name = '') {
+  return {
+    name, combatDie: 'd10', damageDie: '1d4',
+    ...Object.fromEntries(Object.keys(HAND_FIELDS).map(field => [field, 0])),
+    critNumber: 20, critDamage: 4,
+  }
+}
+
+export function blankAttack() {
+  return {
+    actions: DEFAULT_ACTIONS, movDamageRate: 0.25, movPrecisionRate: 0.5, movBypassRate: 0,
+    main: blankHand('Weapon'), offhand: null,
+  }
+}
+
+// The target's weapons as rollCombat() and rollDamage() expect them, or null
+export function npcSlots(target) {
+  if (!target.attack) return null
+  const { main, offhand, movDamageRate, movPrecisionRate, movBypassRate } = target.attack
+  const slot = (hand) => hand && { ...hand, slotLabel: hand.name, movDamageRate, movPrecisionRate, movBypassRate }
+  return { slots: [slot(main), slot(offhand), null, null, null], mainIndex: 0, offIndex: offhand ? 1 : null }
+}
+
 // ── NPC TYPES ─────────────────────────────────────────────────────────────────
-// Defense formulas from the Roll20 NPC Creator (Make_Npc). It gives every type
-// 10 shield HP; here only the two types that carry a shield have any.
+// Formulas from the Roll20 NPC Creator (Make_Npc), except:
+//   - it gives every type 10 shield HP; here only types that carry a shield have any
+//   - it works out breaches, then saves 0 for the weapon in use; here they count
 
 const half = (level) => Math.floor(level / 2)
 const third = (level) => Math.floor(level / 3)
 const quarter = (level) => Math.floor(level / 4)
+const fifth = (level) => Math.floor(level / 5)
+const fighter = (level) => Math.floor((level * 3) / 2) + 5 // expertise
 
 export const MAX_LEVEL = 99
 export const NPC_TYPES = {
-  beast:  { label: 'Beast',           stats: () => ({ evasion: 4, rearEvasion: 2, ar: 0 }) },
-  cat:    { label: 'Dualbeast',       stats: () => ({ evasion: 6, rearEvasion: 3, ar: 0 }) },
-  sneaky: { label: 'Sneaky Stabber',  stats: (level) => ({ evasion: half(level) + 5, rearEvasion: quarter(level) + 3, ar: third(level) + 1 }) },
-  tank:   { label: 'Shield Tank',     stats: (level) => ({ evasion: 14, rearEvasion: 0, ar: third(level) + 5, shieldAR: 12, shieldHP: 35 }) },
-  basher: { label: 'Armored Basher',  stats: (level) => ({ evasion: 0, rearEvasion: 0, ar: third(level) + 5 }) },
-  archer: { label: 'Archer',          stats: (level) => ({ evasion: 4, rearEvasion: 2, ar: third(level) + 1 }) },
-  ace:    { label: 'Ace Archer',      stats: (level) => ({ evasion: 6, rearEvasion: 3, ar: third(level) + 1 }) },
-  spear:  { label: 'Spear and Shield', stats: (level) => ({ evasion: 10, rearEvasion: 0, ar: third(level) + 3, shieldAR: 5, shieldHP: 40 }) },
+  // weapons: main hand, then the offhand if it attacks
+  beast: {
+    label: 'Beast',
+    stats: () => ({ evasion: 4, rearEvasion: 2, ar: 0 }),
+    weapons: ['Bite'],
+    attack: (level) => ({ expertise: fighter(level), die: 8, damage: third(level), precision: half(level) + 5, breaches: 0 }),
+  },
+  cat: {
+    label: 'Dualbeast',
+    stats: () => ({ evasion: 6, rearEvasion: 3, ar: 0 }),
+    weapons: ['Left Claw', 'Right Claw'],
+    attack: (level) => ({ expertise: fighter(level), die: 6, damage: third(level), precision: half(level) + 5, breaches: 0 }),
+  },
+  sneaky: {
+    label: 'Sneaky Stabber',
+    stats: (level) => ({ evasion: half(level) + 5, rearEvasion: quarter(level) + 3, ar: third(level) + 1 }),
+    weapons: ['Right Dagger', 'Left Dagger'],
+    attack: (level) => ({ expertise: fighter(level), die: 4, damage: third(level), precision: half(level) + 5, breaches: 1 }),
+  },
+  tank: {
+    label: 'Shield Tank',
+    stats: (level) => ({ evasion: 14, rearEvasion: 0, ar: third(level) + 5, shieldAR: 12, shieldHP: 35 }),
+    weapons: ['Long Sword'],
+    attack: (level) => ({ expertise: fighter(level) - 2, die: 8, damage: third(level), precision: fifth(level), breaches: 2 }),
+  },
+  basher: {
+    label: 'Armored Basher',
+    stats: (level) => ({ evasion: 0, rearEvasion: 0, ar: third(level) + 5 }),
+    weapons: ['Great Sword'],
+    attack: (level) => ({ combatDie: 8, expertise: fighter(level) - 2, die: 12, damage: half(level) + 10, precision: quarter(level), breaches: 3 }),
+  },
+  archer: {
+    label: 'Archer',
+    stats: (level) => ({ evasion: 4, rearEvasion: 2, ar: third(level) + 1 }),
+    weapons: ['Bow'],
+    attack: (level) => ({ expertise: 5, die: 8, damage: fifth(level), precision: fifth(level), breaches: 0 }),
+  },
+  ace: {
+    label: 'Ace Archer',
+    stats: (level) => ({ evasion: 6, rearEvasion: 3, ar: third(level) + 1 }),
+    weapons: ['Bow'],
+    attack: (level) => ({ expertise: 9, die: 8, damage: third(level), precision: third(level), breaches: 0 }),
+  },
+  spear: {
+    label: 'Spear and Shield',
+    stats: (level) => ({ evasion: 10, rearEvasion: 0, ar: third(level) + 3, shieldAR: 5, shieldHP: 40 }),
+    weapons: ['Spear'],
+    attack: (level) => ({ expertise: fighter(level) - 1, die: 8, damage: third(level), precision: fifth(level), breaches: 1 }),
+  },
+}
+
+function npcAttack({ weapons, attack }, level) {
+  const { die, combatDie = 10, ...numbers } = attack(level)
+  const [main, offhand] = weapons.map(name => ({
+    ...blankHand(name), ...numbers,
+    combatDie: `d${combatDie}`, damageDie: `1d${die}`, critNumber: combatDie * 2, critDamage: die,
+  }))
+  return { ...blankAttack(), main, offhand: offhand ?? null }
 }
 
 export function npcTarget(type, level) {
   if (!Object.hasOwn(NPC_TYPES, type)) throw new RangeError(`Unknown NPC type: ${type}`)
   if (!isWhole(level, { min: 1, max: MAX_LEVEL })) throw new RangeError(`Level must be a whole number from 1 to ${MAX_LEVEL}`)
   const { ar, ...stats } = NPC_TYPES[type].stats(level)
-  return { ...blankTarget(), ...stats, name: `${NPC_TYPES[type].label} ${level}`, ar: everyPart(ar) }
+  return { ...blankTarget(), ...stats, name: `${NPC_TYPES[type].label} ${level}`, ar: everyPart(ar), attack: npcAttack(NPC_TYPES[type], level) }
 }
 
 // "Goblin" -> "Goblin #2", skipping names already in use
@@ -82,16 +183,41 @@ function cleanParts(parts) {
   return Object.fromEntries(keys.map(part => [part, parts[part]]))
 }
 
+const text = (value, max) => (typeof value === 'string' ? value.trim().slice(0, max) : '')
+
+function cleanHand(hand) {
+  const name = text(hand?.name, MAX_NAME_LENGTH)
+  if (!name) return null
+  const dice = Object.entries(HAND_DICE)
+  const numbers = Object.entries(HAND_FIELDS)
+  if (!dice.every(([field, { pattern }]) => typeof hand[field] === 'string' && pattern.test(hand[field]))) return null
+  if (!numbers.every(([field, range]) => isWhole(hand[field], range))) return null
+  return { name, ...Object.fromEntries([...dice, ...numbers].map(([field]) => [field, hand[field]])) }
+}
+
+const isRate = (value) => Number.isFinite(value) && value >= RATE_RANGE.min && value <= RATE_RANGE.max
+
+function cleanAttack(attack) {
+  const main = cleanHand(attack.main)
+  const offhand = attack.offhand ? cleanHand(attack.offhand) : null
+  if (!main || (attack.offhand && !offhand) || !isWhole(attack.actions, ACTIONS_RANGE)) return null
+  const rates = Object.keys(RATE_FIELDS)
+  if (!rates.every(rate => isRate(attack[rate]))) return null
+  return { actions: attack.actions, ...Object.fromEntries(rates.map(rate => [rate, attack[rate]])), main, offhand }
+}
+
 export function cleanTarget(target) {
-  const text = (value, max) => (typeof value === 'string' ? value.trim().slice(0, max) : '')
   const id = text(target?.id, 64)
   const name = text(target?.name, MAX_NAME_LENGTH)
   const ar = cleanParts(target?.ar)
   const breaches = cleanParts(target?.breaches)
   if (!id || !name || !ar || !breaches) return null
+  // Targets saved before attack stats existed have none, and are still good
+  const attack = target.attack ? cleanAttack(target.attack) : null
+  if (target.attack && !attack) return null
   const fields = Object.entries(TARGET_FIELDS)
   if (!fields.every(([field, range]) => isWhole(target[field], range))) return null
-  return { id, name, ...Object.fromEntries(fields.map(([field]) => [field, target[field]])), ar, breaches }
+  return { id, name, ...Object.fromEntries(fields.map(([field]) => [field, target[field]])), ar, breaches, attack }
 }
 
 // { updatedAt, targets } with bad or repeated targets dropped, or null if it isn't a list

@@ -1,6 +1,9 @@
 import { useState } from 'react'
 import { LOCATIONS } from '../utils/damageRoll'
-import { MAX_LEVEL, MAX_NAME_LENGTH, NPC_TYPES, PART_RANGE, TARGET_FIELDS, npcTarget } from '../utils/targets'
+import {
+  ACTIONS_RANGE, HAND_DICE, HAND_FIELDS, MAX_LEVEL, MAX_NAME_LENGTH, NPC_TYPES, PART_RANGE, RATE_FIELDS, RATE_RANGE,
+  TARGET_FIELDS, blankAttack, blankHand, npcTarget,
+} from '../utils/targets'
 
 const label = {
   fontSize: '.58rem', letterSpacing: '.14em', color: 'var(--text3)',
@@ -16,6 +19,12 @@ const button = {
   borderRadius: 5, cursor: 'pointer', fontFamily: 'Georgia, serif', fontSize: '.85rem',
 }
 
+const statGrid = {
+  display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(110px, 1fr))', gap: 10, alignItems: 'end', marginBottom: 14,
+}
+const subhead = { color: 'var(--gold2)', marginBottom: 6 }
+const checkRow = { display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', marginBottom: 10 }
+
 // Boxes hold text while typing, so they can be empty or half-finished
 const mapValues = (object, fn) => Object.fromEntries(Object.entries(object).map(([key, value]) => [key, fn(value)]))
 const toForm = (target) => ({
@@ -23,12 +32,29 @@ const toForm = (target) => ({
   stats: Object.fromEntries(Object.keys(TARGET_FIELDS).map(key => [key, String(target[key])])),
   ar: mapValues(target.ar, String),
   breaches: mapValues(target.breaches, String),
+  attack: target.attack && attackToForm(target.attack),
+})
+const attackToForm = ({ main, offhand, ...shared }) => ({
+  ...mapValues(shared, String), main: mapValues(main, String), offhand: offhand && mapValues(offhand, String),
+})
+const formToAttack = ({ main, offhand, ...shared }) => ({
+  ...mapValues(shared, Number), main: formToHand(main), offhand: offhand && formToHand(offhand),
+})
+const formToHand = (hand) => ({
+  ...hand, name: hand.name.trim(), ...Object.fromEntries(Object.keys(HAND_FIELDS).map(key => [key, toNumber(hand[key])])),
 })
 const toNumber = (text) => (/^-?\d+$/.test(text.trim()) ? Number(text) : NaN)
 const isAllowed = (text, { min, max }) => {
   const value = toNumber(text)
   return value >= min && value <= max
 }
+const isRate = (text) => /^\d(\.\d{1,2})?$/.test(text.trim())
+const isHandOk = (hand) => hand.name.trim() !== ''
+  && Object.entries(HAND_DICE).every(([key, { pattern }]) => pattern.test(hand[key]))
+  && Object.entries(HAND_FIELDS).every(([key, range]) => isAllowed(hand[key], range))
+const isAttackOk = (attack) => isAllowed(attack.actions, ACTIONS_RANGE)
+  && Object.keys(RATE_FIELDS).every(key => isRate(attack[key]))
+  && isHandOk(attack.main) && (!attack.offhand || isHandOk(attack.offhand))
 
 function NumberBox({ value, range, onChange, ariaLabel, placeholder, allowEmpty = false }) {
   const ok = (allowEmpty && value === '') || isAllowed(value, range)
@@ -36,6 +62,62 @@ function NumberBox({ value, range, onChange, ariaLabel, placeholder, allowEmpty 
     <input type="number" step="1" min={range.min} max={range.max} value={value} placeholder={placeholder}
       aria-label={ariaLabel} aria-invalid={!ok} onChange={e => onChange(e.target.value)}
       style={{ ...field, ...(ok ? {} : invalid) }} />
+  )
+}
+
+function HandFields({ hand, onChange }) {
+  const nameOk = hand.name.trim() !== ''
+  return (
+    <div style={statGrid}>
+      <label>
+        <span style={label}>Weapon</span>
+        <input value={hand.name} maxLength={MAX_NAME_LENGTH} aria-invalid={!nameOk} onChange={e => onChange({ name: e.target.value })}
+          style={{ ...field, ...(nameOk ? {} : invalid) }} />
+      </label>
+      {Object.entries(HAND_DICE).map(([key, { label: name, pattern }]) => (
+        <label key={key}>
+          <span style={label}>{name}</span>
+          <input value={hand[key]} maxLength={6} aria-invalid={!pattern.test(hand[key])}
+            onChange={e => onChange({ [key]: e.target.value.trim().toLowerCase() })}
+            style={{ ...field, ...(pattern.test(hand[key]) ? {} : invalid) }} />
+        </label>
+      ))}
+      {Object.entries(HAND_FIELDS).map(([key, range]) => (
+        <label key={key}>
+          <span style={label}>{range.label}</span>
+          <NumberBox value={hand[key]} range={range} onChange={text => onChange({ [key]: text })} />
+        </label>
+      ))}
+    </div>
+  )
+}
+
+function AttackFields({ attack, onChange }) {
+  const setHand = (key, change) => onChange({ ...attack, [key]: { ...attack[key], ...change } })
+  return (
+    <>
+      <div style={statGrid}>
+        <label>
+          <span style={label}>Actions</span>
+          <NumberBox value={attack.actions} range={ACTIONS_RANGE} onChange={text => onChange({ ...attack, actions: text })} />
+        </label>
+        {Object.entries(RATE_FIELDS).map(([key, rate]) => (
+          <label key={key}>
+            <span style={label}>{rate.label}</span>
+            <input type="number" step="0.05" min={RATE_RANGE.min} max={RATE_RANGE.max} value={attack[key]} aria-invalid={!isRate(attack[key])}
+              onChange={e => onChange({ ...attack, [key]: e.target.value })} style={{ ...field, ...(isRate(attack[key]) ? {} : invalid) }} />
+          </label>
+        ))}
+      </div>
+      <div style={subhead}>Main hand</div>
+      <HandFields hand={attack.main} onChange={change => setHand('main', change)} />
+      <label style={checkRow}>
+        <input type="checkbox" checked={attack.offhand !== null}
+          onChange={e => onChange({ ...attack, offhand: e.target.checked ? mapValues(blankHand('Offhand weapon'), String) : null })} />
+        Attacks with an offhand weapon
+      </label>
+      {attack.offhand && <HandFields hand={attack.offhand} onChange={change => setHand('offhand', change)} />}
+    </>
   )
 }
 
@@ -51,7 +133,8 @@ export default function TargetEditor({ target, onSave, onCancel, saveLabel = 'Sa
   const statsOk = Object.entries(TARGET_FIELDS).every(([key, range]) => isAllowed(form.stats[key], range))
   const partsOk = [...Object.values(form.ar), ...Object.values(form.breaches)].every(text => isAllowed(text, PART_RANGE))
   const nameOk = form.name.trim() !== ''
-  const canSave = nameOk && statsOk && partsOk
+  const attackOk = !form.attack || isAttackOk(form.attack)
+  const canSave = nameOk && statsOk && partsOk && attackOk
 
   const setStat = (key, text) => setForm({ ...form, stats: { ...form.stats, [key]: text } })
   const setPart = (group, part, text) => setForm({ ...form, [group]: { ...form[group], [part]: text } })
@@ -76,6 +159,7 @@ export default function TargetEditor({ target, onSave, onCancel, saveLabel = 'Sa
     ...mapValues(form.stats, toNumber),
     ar: mapValues(form.ar, toNumber),
     breaches: mapValues(form.breaches, toNumber),
+    attack: form.attack && formToAttack(form.attack),
   })
 
   return (
@@ -101,7 +185,8 @@ export default function TargetEditor({ target, onSave, onCancel, saveLabel = 'Sa
           onChange={e => setForm({ ...form, name: e.target.value })} style={field} />
       </label>
 
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(110px, 1fr))', gap: 10, alignItems: 'end', marginBottom: 14 }}>
+      <div style={subhead}>Defense</div>
+      <div style={statGrid}>
         {Object.entries(TARGET_FIELDS).map(([key, range]) => (
           <label key={key}>
             <span style={label}>{range.label}</span>
@@ -124,9 +209,18 @@ export default function TargetEditor({ target, onSave, onCancel, saveLabel = 'Sa
         ])}
       </div>
 
+      <div style={{ borderTop: '1px solid var(--border)', marginTop: 14, paddingTop: 12 }}>
+        <label style={checkRow}>
+          <input type="checkbox" checked={form.attack !== null}
+            onChange={e => setForm({ ...form, attack: e.target.checked ? attackToForm(blankAttack()) : null })} />
+          <span style={{ color: 'var(--gold2)' }}>Can attack and fight back</span>
+        </label>
+        {form.attack && <AttackFields attack={form.attack} onChange={attack => setForm({ ...form, attack })} />}
+      </div>
+
       {!canSave && (
         <div style={{ marginTop: 12, fontSize: '.8rem', color: '#c94a4a' }}>
-          {nameOk ? 'Numbers outlined in red must be whole numbers in range.' : 'Give this target a name.'}
+          {nameOk ? 'Fix the boxes outlined in red. Dice look like d10 and 1d8.' : 'Give this target a name.'}
         </div>
       )}
       <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end', marginTop: 12 }}>

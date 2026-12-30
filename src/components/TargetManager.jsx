@@ -31,6 +31,19 @@ function summary(target) {
   ].filter(Boolean).join(' · ')
 }
 
+// "Right Dagger + Left Dagger · Exp 20 · 1d4 + 3 · 3 actions"
+function attackSummary({ attack }) {
+  if (!attack) return 'No attack stats, so it can\'t fight back. Use Edit to add them.'
+  const { main, offhand, actions } = attack
+  const bonus = main.damage === 0 ? '' : main.damage < 0 ? ` - ${-main.damage}` : ` + ${main.damage}`
+  return [
+    offhand ? `${main.name} + ${offhand.name}` : main.name,
+    `Exp ${main.expertise}`,
+    `${main.damageDie}${bonus}`,
+    `${actions} action${actions === 1 ? '' : 's'}`,
+  ].join(' · ')
+}
+
 // The GM's targets for one campaign
 export default function TargetManager({ campaignId, title = 'Targets' }) {
   const { targets, status, isSaved, isSent, setTargets } = useCampaignTargets(campaignId)
@@ -84,6 +97,7 @@ export default function TargetManager({ campaignId, title = 'Targets' }) {
             <div style={{ flex: '1 1 200px', minWidth: 0 }}>
               <div style={{ color: 'var(--gold2)', overflowWrap: 'anywhere' }}>{target.name}</div>
               <div style={{ color: 'var(--text3)', fontSize: '.78rem' }}>{summary(target)}</div>
+              <div style={{ color: 'var(--text3)', fontSize: '.78rem', overflowWrap: 'anywhere' }}>{attackSummary(target)}</div>
             </div>
             <div style={{ display: 'flex', gap: 6 }}>
               <button onClick={() => setEditing(target)} aria-label={`Edit ${target.name}`} style={smallButton}>Edit</button>
