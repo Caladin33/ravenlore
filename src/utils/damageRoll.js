@@ -19,6 +19,9 @@ export const COMMITTED_STRIKES_WEAPONS = {
   'Warhammer': false, 'Maul': true, 'MorningStar': true, 'Spear': false, 'Pike': true,
 }
 
+// Backstab's extra crit only works with Quick weapons
+export const QUICK_WEAPONS = ['Dagger', 'Rapier', 'Unarmed']
+
 // ── HELPERS ───────────────────────────────────────────────────────────────────
 
 function requireWhole(value, min, name) {
@@ -47,9 +50,9 @@ export function ferocityDamage(spellLevel, hasForm) {
   return hasForm && spellLevel !== null ? Math.ceil(spellLevel / 3) : 0
 }
 
-export function rearCrits(rear, hasBackstab) {
+export function rearCrits(rear, hasBackstab, weaponName) {
   if (!rear) return 0
-  return hasBackstab ? 2 : 1
+  return hasBackstab && QUICK_WEAPONS.includes(weaponName) ? 2 : 1
 }
 
 export function committedStrikesBonus({ slot, mainIndex, offIndex, hasSkill, damageBonus }) {
@@ -78,7 +81,8 @@ export function locate(targeting) {
 
 // Rolls targeting and damage for one hand. Nothing is taken off the target yet.
 export function rollTargeting({ hand, slot, crits, committed = 0, attack, target, roll = rollDie }) {
-  const { mov, rear, waveRank, stoneRank, extraDamage, ferocity, critsFromRear } = attack
+  const { mov, rear, hasBackstab, waveRank, stoneRank, extraDamage, ferocity } = attack
+  const critsFromRear = rearCrits(rear, hasBackstab, slot.name)
 
   const fullPrecision = slot.precision + movBonus(slot.movPrecisionRate, mov) + waveRank
   const fullEvasion = (rear ? target.rearEvasion : target.evasion + target.parryBonus) + target.windRank
@@ -241,9 +245,8 @@ export function rollDamage({
   })
 
   const attack = {
-    mov, rear, waveRank, stoneRank, extraDamage,
+    mov, rear, hasBackstab, waveRank, stoneRank, extraDamage,
     ferocity: ferocityDamage(ferocityLevel, hasForm),
-    critsFromRear: rearCrits(rear, hasBackstab),
   }
   return advance({ attack, queue, target, waiting: null, results: [] }, roll)
 }
@@ -252,4 +255,134 @@ export function chooseLocation(progress, location, roll = rollDie) {
   if (!progress.waiting) throw new Error('No hit is waiting for a body part')
   if (!Object.hasOwn(LOCATIONS, location)) throw new RangeError(`Unknown body part: ${location}`)
   return advance(finishHand(progress, progress.waiting, location), roll)
+}
+
+// ── DESCRIBING A RESULT ───────────────────────────────────────────────────────
+
+const signed = (value) => (value < 0 ? `- ${-value}` : `+ ${value}`)
+
+// "2d8 (3 + 6) + 4 weapon + 16 from 1 crit"
+export function damageText({ damage, crits }) {
+  const parts = [
+    [damage.weapon, 'weapon'], [damage.mov, 'MoV'], [damage.stone, 'Stone Stance'], [damage.extra, 'extra'],
+    [damage.committed, 'Committed Strikes'], [damage.ferocity, 'Ferocity'],
+    [damage.crits, `from ${crits.total} crit${crits.total === 1 ? '' : 's'}`],
+  ]
+  const added = parts.filter(([value]) => value !== 0).map(([value, name]) => ` ${signed(value)} ${name}`)
+  return `${damage.die} (${damage.dice.join(' + ')})${added.join('')}`
+}
+
+// "Torso", "Shield, then Torso", "Anywhere: Head"
+export function locationText({ place, location }) {
+  if (place === 'evaded') return 'Evaded'
+  if (place === 'shield') return location ? `Shield, then ${LOCATIONS[location]}` : 'Shield'
+  if (place === 'anywhere') return location ? `Anywhere: ${LOCATIONS[location]}` : 'Anywhere'
+  return LOCATIONS[location]
+}
+
+// What happened, in order. tone: 'info' | 'none' (no damage) | 'hp'
+export function outcomeLines(hand, targetName) {
+  const lines = []
+  const add = (tone, text) => lines.push({ tone, text })
+
+  if (hand.outcome === 'evaded') {
+    add('none', hand.place === 'shield' ? 'Evaded! There is no shield to hit.' : 'Evaded!')
+    return lines
+  }
+  if (hand.outcome === 'shieldUndamaged') add('none', 'Hits the shield. No damage to it.')
+  if (hand.shieldLost > 0) add('info', `Shield loses ${hand.shieldLost} HP${hand.shieldBroken ? ' and breaks' : ''}`)
+  if (hand.barrierLost > 0) add('info', `Barrier loses ${hand.barrierLost} HP`)
+  if (hand.effectiveAR !== null) {
+    add('info', `Against AR ${hand.effectiveAR}${hand.naturalAR > 0 ? `, Natural AR ${hand.naturalAR}` : ''}`)
+  }
+  if (hand.tempLost > 0) add('info', `Temp HP reduced by ${hand.tempLost}`)
+  if (hand.hpLost > 0) add('hp', `${targetName} loses ${hand.hpLost} HP in the ${LOCATIONS[hand.location]}`)
+  else if (hand.outcome !== 'shieldUndamaged') add('none', `No HP lost`)
+  if (hand.breachesCaused > 0) add('info', `${LOCATIONS[hand.location]} AR reduced by ${hand.breachesCaused}`)
+  return lines
+}
+
+// What the offhand did that changed things for the main hand
+export function carriedOver(offhand, main) {
+  const notes = []
+  if (offhand.shieldBroken) notes.push('Shield already broken')
+  else if (offhand.shieldLost > 0) notes.push(`Shield already down ${offhand.shieldLost} HP`)
+  if (offhand.barrierLost > 0) notes.push(`Barrier already down ${offhand.barrierLost} HP`)
+  if (offhand.tempLost > 0) notes.push(`Temp HP already down ${offhand.tempLost}`)
+  if (offhand.breachesCaused > 0 && main.effectiveAR !== null && offhand.location === main.location) {
+    notes.push(`${LOCATIONS[main.location]} AR already reduced by ${offhand.breachesCaused}`)
+  }
+  return notes
+}
+
+// ── CHECKING SHARED RESULTS ───────────────────────────────────────────────────
+// Results arrive over a public channel, so each is rebuilt from known fields.
+// Totals and locations are worked out again rather than trusted.
+
+const OUTCOMES = ['evaded', 'shieldUndamaged', 'shieldDamaged', 'barrierAbsorbed', 'noDamage', 'tempAbsorbed', 'hit']
+const DAMAGE_PARTS = ['weapon', 'mov', 'stone', 'extra', 'committed', 'ferocity', 'crits']
+const LOSSES = ['shieldLost', 'barrierLost', 'tempLost', 'hpLost', 'breachesCaused']
+
+const isInt = (value) => Number.isInteger(value) && Math.abs(value) < 100000
+const isCount = (value) => isInt(value) && value >= 0
+const cleanText = (value, max) => (typeof value === 'string' ? value.trim().slice(0, max) : '')
+
+function cleanDamageHand(hand) {
+  if (hand?.hand !== 'main' && hand?.hand !== 'offhand') return null
+  const { d20, precision, evasion, damage, crits, location, outcome } = hand
+  if (!isCount(d20) || d20 < 1 || d20 > 20 || !isInt(precision) || !isInt(evasion)) return null
+
+  const [, count, sides] = /^(\d{1,2})d(\d{1,4})$/.exec(damage?.die) ?? []
+  if (!count || !Array.isArray(damage.dice) || damage.dice.length !== Number(count)) return null
+  if (!damage.dice.every(die => isCount(die) && die >= 1 && die <= Number(sides))) return null
+  if (!DAMAGE_PARTS.every(part => isInt(damage[part])) || !isCount(crits?.rolled) || !isCount(crits.rear)) return null
+  const total = Math.max(0, [...damage.dice, ...DAMAGE_PARTS.map(part => damage[part])].reduce((sum, n) => sum + n, 0))
+
+  const targeting = d20 + precision - evasion
+  const { place, crits: critsFromLocation } = locate(targeting)
+  const isPart = typeof location === 'string' && Object.hasOwn(LOCATIONS, location)
+  const locationFits = place === 'evaded' ? location === null
+    : place === 'shield' ? location === null || location === 'torso'
+      : place === 'anywhere' ? isPart : location === place
+  if (!locationFits || !OUTCOMES.includes(outcome) || (place === 'evaded') > (outcome === 'evaded')) return null
+
+  if (!LOSSES.every(key => isCount(hand[key])) || typeof hand.shieldBroken !== 'boolean') return null
+  if (hand.shieldLost + hand.barrierLost + hand.tempLost + hand.hpLost > total) return null
+  if ((hand.hpLost > 0 || hand.breachesCaused > 0) && !isPart) return null
+  const armorOk = hand.effectiveAR === null ? hand.naturalAR === null : isPart && isCount(hand.effectiveAR) && isCount(hand.naturalAR)
+  if (!armorOk) return null
+
+  return {
+    hand: hand.hand,
+    label: cleanText(hand.label, 60) || 'Weapon',
+    d20, precision, evasion, targeting, place, location, outcome,
+    crits: { rolled: crits.rolled, rear: crits.rear, location: critsFromLocation, total: crits.rolled + crits.rear + critsFromLocation },
+    damage: {
+      die: damage.die, dice: [...damage.dice], total,
+      ...Object.fromEntries(DAMAGE_PARTS.map(part => [part, damage[part]])),
+    },
+    ...Object.fromEntries(LOSSES.map(key => [key, hand[key]])),
+    shieldBroken: hand.shieldBroken,
+    effectiveAR: hand.effectiveAR,
+    naturalAR: hand.naturalAR,
+  }
+}
+
+// { id, character, target (a name), mov, rear, hands }, or null if anything is wrong
+export function cleanDamageRoll(roll) {
+  const id = cleanText(roll?.id, 64)
+  if (!id || !isCount(roll.mov) || typeof roll.rear !== 'boolean' || !Array.isArray(roll.hands)) return null
+  const hands = roll.hands.slice(0, 3).map(cleanDamageHand)
+  if (hands.includes(null)) return null
+  const order = hands.map(hand => hand.hand).join()
+  if (order !== 'main' && order !== 'offhand,main') return null
+  return {
+    id,
+    kind: 'damage',
+    character: cleanText(roll.character, 60) || 'Unknown',
+    target: cleanText(roll.target, 60) || 'Target',
+    mov: roll.mov,
+    rear: roll.rear,
+    hands,
+  }
 }

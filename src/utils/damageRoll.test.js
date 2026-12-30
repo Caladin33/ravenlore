@@ -2,8 +2,8 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import {
-  COMMITTED_STRIKES_WEAPONS, chooseLocation, ferocityDamage, locate, movBonus, parseDamage,
-  resolveDamage, rollDamage,
+  COMMITTED_STRIKES_WEAPONS, QUICK_WEAPONS, carriedOver, chooseLocation, cleanDamageRoll, damageText, ferocityDamage, locate,
+  locationText, movBonus, outcomeLines, parseDamage, resolveDamage, rollDamage,
 } from './damageRoll.js'
 
 // ── TEST DATA ─────────────────────────────────────────────────────────────────
@@ -138,13 +138,26 @@ test('every Committed Strikes weapon matches the weapon table', () => {
   }
 })
 
-test('rear hits add one crit, or two with Backstab', () => {
-  const slots = slotsOf(weapon({ critDamage: 8 }))
+test('rear hits add one crit, or two with Backstab and a Quick weapon', () => {
+  const slots = slotsOf(weapon({ name: 'Dagger', critDamage: 8 }))
   const crits = (options) => single({ slots, mainCrits: 1, roll: fixedDice(5, 1), ...options }).crits
   assert.deepEqual(crits({}), { rolled: 1, rear: 0, location: 0, total: 1 })
   assert.deepEqual(crits({ rear: true }), { rolled: 1, rear: 1, location: 0, total: 2 })
   assert.deepEqual(crits({ rear: true, hasBackstab: true }), { rolled: 1, rear: 2, location: 0, total: 3 })
   assert.equal(crits({ hasBackstab: true }).total, 1)
+  assert.equal(crits({ slots: slotsOf(weapon()), rear: true, hasBackstab: true }).rear, 1)
+})
+
+test('Backstab is checked for each hand separately', () => {
+  const slots = slotsOf(weapon(), weapon({ name: 'Dagger', slotLabel: 'Sting' }))
+  const { results } = attack({ slots, offIndex: 1, rear: true, hasBackstab: true, roll: fixedDice(5, 1, 5, 1) })
+  assert.deepEqual(results.map(r => [r.label, r.crits.rear]), [['Sting', 2], ['Long Sword', 1]])
+})
+
+test('the Quick weapons match the weapon table', () => {
+  const table = JSON.parse(readFileSync(new URL('../data/weapons.json', import.meta.url), 'utf8'))
+  const quick = table.filter(w => w.weaponClass === 'Quick' && !w.isRanged).map(w => w.name)
+  assert.deepEqual([...QUICK_WEAPONS].sort(), quick.sort())
 })
 
 // ── SHIELD, BARRIER, ARMOR, TEMP HP ───────────────────────────────────────────
@@ -344,4 +357,60 @@ test('rejects bad input', () => {
   }
   assert.throws(() => attack({ slots, extraDamage: 1.5 }), RangeError)
   assert.throws(() => attack({ slots, mainIndex: 2 }), /main hand/)
+})
+
+// ── DESCRIBING AND SHARING ────────────────────────────────────────────────────
+test('describes damage, location and outcome', () => {
+  const slots = slotsOf(weapon({ damage: 4, critDamage: 8, breaches: 2 }))
+  const hand = single({ slots, mainCrits: 1, extraDamage: -1, target: enemy({ barrierHP: 3, ar: parts(2), tempHP: 1 }), roll: fixedDice(5, 6) })
+  assert.equal(damageText(hand), '1d8 (6) + 4 weapon - 1 extra + 8 from 1 crit')
+  assert.equal(locationText(hand), 'Torso')
+  assert.deepEqual(outcomeLines(hand, 'Goblin').map(l => l.text), [
+    'Barrier loses 3 HP', 'Against AR 2', 'Temp HP reduced by 1', 'Goblin loses 11 HP in the Torso', 'Torso AR reduced by 2',
+  ])
+  const lines = (target, ...dice) => outcomeLines(single({ slots: slotsOf(weapon()), target: enemy(target), roll: fixedDice(...dice) }), 'Goblin').map(l => l.text)
+  assert.deepEqual(lines({ evasion: 20 }, 1, 5), ['Evaded!'])
+  assert.deepEqual(lines({ evasion: 10 }, 5, 5), ['Evaded! There is no shield to hit.'])
+  assert.deepEqual(lines({ evasion: 10, shieldAR: 9, shieldHP: 5 }, 5, 5), ['Hits the shield. No damage to it.'])
+  assert.deepEqual(lines({ ar: parts(9) }, 5, 5), ['Against AR 9', 'No HP lost'])
+})
+
+test('notes what the offhand changed for the main hand', () => {
+  const notes = (target, ...dice) => carriedOver(...both(target, ...dice).results)
+  assert.deepEqual(notes({ barrierHP: 10 }, 5, 6, 5, 7), ['Barrier already down 6 HP'])
+  assert.deepEqual(notes({ ar: parts(5) }, 5, 8, 5, 8), ['Torso AR already reduced by 3'])
+  assert.deepEqual(notes({ ar: parts(5) }, 5, 8, 19, 8), [])
+  assert.deepEqual(notes({ evasion: 10, shieldHP: 5 }, 5, 7, 5, 7), ['Shield already broken'])
+})
+
+test('every rolled result passes the sharing check unchanged', () => {
+  const slots = slotsOf(weapon({ precision: 6, breaches: 2, damage: 3 }), weapon({ name: 'Dagger', damageDie: '2d4', precision: 9, breaches: 1 }))
+  const locations = ['torso', 'head', 'lArm']
+  for (let i = 0; i < 3000; i++) {
+    const target = enemy({ evasion: i % 25, ar: parts(i % 7), naturalAR: i % 3, shieldAR: i % 4, shieldHP: i % 9, barrierHP: i % 5, tempHP: i % 6 })
+    let progress = attack({ slots, offIndex: i % 2 ? 1 : null, target, mov: i % 12, mainCrits: i % 3, rear: i % 4 === 0, extraDamage: (i % 9) - 6, hasBackstab: true })
+    while (progress.waiting) progress = chooseLocation(progress, locations[i % 3])
+    const clean = cleanDamageRoll({ id: 'x', character: 'A', target: 'Goblin', mov: 1, rear: false, hands: progress.results })
+    assert.ok(clean, JSON.stringify(progress.results))
+    clean.hands.forEach((hand, n) => {
+      for (const [key, value] of Object.entries(hand)) assert.deepEqual(value, progress.results[n][key], key)
+    })
+  }
+})
+
+test('the sharing check recalculates totals and rejects bad results', () => {
+  const { results } = attack({ slots: slotsOf(weapon({ damage: 4 })), roll: fixedDice(5, 6) })
+  const roll = { id: 'x', character: 'A', target: 'Goblin', mov: 1, rear: false, hands: results }
+  const withHand = (change) => ({ ...roll, hands: [{ ...results[0], ...change }] })
+  const damage = (change) => withHand({ damage: { ...results[0].damage, ...change } })
+  assert.equal(cleanDamageRoll(damage({ total: 9999 })).hands[0].damage.total, 10)
+
+  const bad = [
+    null, {}, { ...roll, id: '' }, { ...roll, mov: -1 }, { ...roll, rear: 'yes' }, { ...roll, hands: [] },
+    { ...roll, hands: [results[0], results[0]] }, withHand({ hand: 'foot' }), withHand({ d20: 21 }), withHand({ precision: '5' }),
+    withHand({ location: 'head' }), withHand({ location: 'toString' }), withHand({ outcome: 'exploded' }), withHand({ hpLost: 500 }),
+    withHand({ effectiveAR: null }), withHand({ breachesCaused: -1 }), withHand({ crits: null }), withHand({ damage: null }),
+    damage({ die: '1d4' }), damage({ dice: [] }), damage({ weapon: NaN }), damage({ dice: ['6'] }),
+  ]
+  bad.forEach((item, i) => assert.equal(cleanDamageRoll(item), null, `case ${i}`))
 })

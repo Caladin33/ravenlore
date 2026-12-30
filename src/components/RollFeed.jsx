@@ -1,4 +1,5 @@
 import { useCampaignRolls } from '../utils/campaignRolls'
+import { DamageHand } from './DamageRoller'
 
 const STATUS = {
   connecting: { text: 'Connecting…', color: 'var(--text3)' },
@@ -56,13 +57,24 @@ export default function RollFeed({ campaignId, title = 'Campaign Rolls' }) {
               <div key={roll.id} style={{ borderTop: '1px solid var(--border)', padding: '7px 4px 7px 0' }}>
                 <div style={{ display: 'flex', flexWrap: 'wrap', columnGap: 10, alignItems: 'baseline', fontSize: '.75rem', color: 'var(--text3)' }}>
                   <span style={{ color: 'var(--text)', fontSize: '.88rem', overflowWrap: 'anywhere' }}>{roll.character}</span>
-                  <span>{roll.actions} action{roll.actions === 1 ? '' : 's'}</span>
-                  {roll.waveBonus > 0 && <span>Wave +{roll.waveBonus}</span>}
-                  {roll.ferocityLevel !== null && <span>Ferocity {roll.ferocityLevel}</span>}
+                  {roll.kind === 'damage' ? (
+                    <>
+                      <span style={{ overflowWrap: 'anywhere' }}>damage to {roll.target}{roll.rear ? ', from the rear' : ''}</span>
+                      <span>MoV {roll.mov}</span>
+                    </>
+                  ) : (
+                    <>
+                      <span>{roll.actions} action{roll.actions === 1 ? '' : 's'}</span>
+                      {roll.waveBonus > 0 && <span>Wave +{roll.waveBonus}</span>}
+                      {roll.ferocityLevel !== null && <span>Ferocity {roll.ferocityLevel}</span>}
+                    </>
+                  )}
                   <span>{new Date(roll.receivedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</span>
                   {DELIVERY[roll.delivery] && <span style={{ color: DELIVERY[roll.delivery].color }}>{DELIVERY[roll.delivery].text}</span>}
                 </div>
-                {roll.hands.map(hand => <FeedHand key={hand.hand} hand={hand} />)}
+                {roll.hands.map((hand, i) => (roll.kind === 'damage'
+                  ? <DamageHand key={hand.hand} hand={hand} before={roll.hands[i - 1]} targetName={roll.target} compact />
+                  : <FeedHand key={hand.hand} hand={hand} />))}
               </div>
             ))}
           </div>

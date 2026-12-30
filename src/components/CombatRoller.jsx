@@ -3,6 +3,7 @@ import {
   DEFAULT_ACTIONS, MAX_ACTIONS, MIN_ACTIONS, SHIELD_SLOT, effectiveExpertise, rollCombat,
 } from '../utils/combatRoll'
 import { useCampaignRolls } from '../utils/campaignRolls'
+import DamageRoller from './DamageRoller'
 import RollFeed from './RollFeed'
 
 // ── STYLES ────────────────────────────────────────────────────────────────────
@@ -22,6 +23,9 @@ const field = {
 const checkRow = {
   display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', fontSize: '.88rem', color: 'var(--text2)',
 }
+
+const STANCES = { wave: 'Wave Stance', stone: 'Stone Stance' }
+const NO_HIT = { mov: '', main: '0', offhand: '0' }
 
 // ── FEROCITY STORAGE (this device only, never saved to the character) ─────────
 const ferocityKey = (character) => `rl_ferocity_${character._rowId || character.name}`
@@ -84,9 +88,10 @@ export default function CombatRoller({ character, stats }) {
   const [mainChoice, setMainChoice] = useState(null)
   const [offChoice, setOffChoice] = useState(null)
   const [actions, setActions] = useState(DEFAULT_ACTIONS)
-  const [waveOn, setWaveOn] = useState(false)
+  const [stanceChoice, setStanceChoice] = useState('none')
   const [ferocity, setFerocity] = useState(() => loadFerocity(character))
   const [result, setResult] = useState(null)
+  const [hit, setHit] = useState(NO_HIT) // MoV and crits for the damage roll
   const { shareRoll } = useCampaignRolls(character.campaignId)
 
   // Four melee slots, then the shield at SHIELD_SLOT
@@ -100,8 +105,11 @@ export default function CombatRoller({ character, stats }) {
   const mainIndex = available(mainChoice) ? mainChoice : (options[0]?.index ?? null)
   const offIndex = available(offChoice) ? offChoice : null
 
-  const waveRank = parseInt(character.arcaneSkills?.['Wave Stance']?.rank) || 0
-  const waveBonus = waveOn ? waveRank : 0
+  const stanceRanks = Object.fromEntries(Object.entries(STANCES)
+    .map(([key, name]) => [key, parseInt(character.arcaneSkills?.[name]?.rank) || 0]))
+  const stance = stanceRanks[stanceChoice] > 0 ? stanceChoice : 'none'
+  const waveRank = stance === 'wave' ? stanceRanks.wave : 0
+  const stoneRank = stance === 'stone' ? stanceRanks.stone : 0
   const level = parseLevel(ferocity.level)
   const ferocityLevel = ferocity.active ? level : null
   const levelMissing = ferocity.active && level === null
@@ -114,10 +122,17 @@ export default function CombatRoller({ character, stats }) {
   }
 
   const handleRoll = () => {
-    const rolled = rollCombat({ slots, mainIndex, offIndex, actions, waveRank: waveBonus, ferocityLevel })
+    const rolled = rollCombat({ slots, mainIndex, offIndex, actions, waveRank, ferocityLevel })
     setResult(rolled)
+    // A new attack needs a new MoV; crits start from what was just rolled
+    const crits = rolled.hands.map(({ hand, isCrit }) => [hand, isCrit ? '1' : '0'])
+    setHit({ ...NO_HIT, ...Object.fromEntries(crits) })
     shareRoll(character.name, rolled)
   }
+
+  // Crits and MoV belong to the weapons that were rolled
+  const chooseMain = (index) => { setMainChoice(index); setHit(NO_HIT) }
+  const chooseOff = (index) => { setOffChoice(index); setHit(NO_HIT) }
 
   const optionText = ({ slot, index }) => {
     const name = slot.slotLabel || slot.name
@@ -141,14 +156,14 @@ export default function CombatRoller({ character, stats }) {
       <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', marginBottom: 12 }}>
         <label style={{ flex: '1 1 160px' }}>
           <span style={label}>Main Hand</span>
-          <select value={mainIndex ?? ''} onChange={e => setMainChoice(Number(e.target.value))} disabled={options.length === 0} style={field}>
+          <select value={mainIndex ?? ''} onChange={e => chooseMain(Number(e.target.value))} disabled={options.length === 0} style={field}>
             {options.length === 0 && <option value="">No weapons</option>}
             {options.map(o => <option key={o.index} value={o.index}>{optionText(o)}</option>)}
           </select>
         </label>
         <label style={{ flex: '1 1 160px' }}>
           <span style={label}>Offhand{offhandNote}</span>
-          <select value={offIndex ?? ''} onChange={e => setOffChoice(e.target.value === '' ? null : Number(e.target.value))} style={field}>
+          <select value={offIndex ?? ''} onChange={e => chooseOff(e.target.value === '' ? null : Number(e.target.value))} style={field}>
             <option value="">None</option>
             {options.map(o => <option key={o.index} value={o.index}>{optionText(o)}</option>)}
           </select>
@@ -163,10 +178,18 @@ export default function CombatRoller({ character, stats }) {
       </div>
 
       <div style={{ display: 'flex', alignItems: 'center', gap: 18, flexWrap: 'wrap', minHeight: 34, marginBottom: 12 }}>
-        {waveRank > 0 && (
-          <label style={{ ...checkRow, ...(ferocity.active ? { opacity: .5, cursor: 'not-allowed' } : {}) }}>
-            <input type="checkbox" checked={waveOn} disabled={ferocity.active} onChange={e => setWaveOn(e.target.checked)} />
-            Wave Stance{ferocity.active ? ' (no effect)' : ` (+${waveRank})`}
+        {Object.values(stanceRanks).some(rank => rank > 0) && (
+          <label style={{ ...checkRow, cursor: 'default', flexWrap: 'wrap' }}>
+            Stance
+            <select value={stance} onChange={e => setStanceChoice(e.target.value)} style={{ ...field, width: 'auto', padding: '5px 8px' }}>
+              <option value="none">None</option>
+              {Object.entries(STANCES).filter(([key]) => stanceRanks[key] > 0)
+                .map(([key, name]) => <option key={key} value={key}>{name}</option>)}
+            </select>
+            <span style={{ fontSize: '.78rem', color: 'var(--text3)' }}>
+              {waveRank > 0 && (ferocity.active ? `+${waveRank} precision (Ferocity cancels its expertise)` : `+${waveRank} expertise and precision`)}
+              {stoneRank > 0 && `+${stoneRank} damage`}
+            </span>
           </label>
         )}
         <label style={checkRow}>
@@ -204,6 +227,10 @@ export default function CombatRoller({ character, stats }) {
           </div>
         </div>
       )}
+
+      <DamageRoller character={character} stats={stats} slots={slots} mainIndex={mainIndex} offIndex={offIndex}
+        waveRank={waveRank} stoneRank={stoneRank} ferocityLevel={ferocityLevel} levelMissing={levelMissing}
+        hit={hit} onHitChange={change => setHit({ ...hit, ...change })} />
 
       <div style={{ marginTop: 14 }}>
         <RollFeed campaignId={character.campaignId} />

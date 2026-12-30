@@ -1,12 +1,14 @@
-// Live combat rolls and targets for a campaign, sent with Supabase Broadcast.
+// Live combat rolls, damage rolls and targets for a campaign, sent with Supabase Broadcast.
 // Rolls live in memory and are gone after a reload. Targets are saved only in the
 // GM's browser, which sends them to players when they change or a player asks.
 import { useCallback, useEffect, useSyncExternalStore } from 'react'
 import { supabase } from '../supabase'
 import { MAX_ACTIONS, dieSides } from './combatRoll'
+import { cleanDamageRoll } from './damageRoll'
 import { cleanTargetList, loadTargetList, newId, saveTargetList, targetsKey } from './targets'
 
 const ROLL_EVENT = 'combat-roll'
+const DAMAGE_EVENT = 'damage-roll'
 const TARGETS_EVENT = 'targets'
 const ASK_TARGETS_EVENT = 'ask-targets'
 const MAX_ROLLS = 50
@@ -62,6 +64,7 @@ function cleanRoll(roll) {
   if (hands.includes(null) || (hands.length === 2 && hands[0].hand === hands[1].hand)) return null
   return {
     id,
+    kind: 'combat',
     character: cleanText(roll.character, 60) || 'Unknown',
     actions: roll.actions,
     waveBonus: roll.waveBonus,
@@ -69,6 +72,9 @@ function cleanRoll(roll) {
     hands,
   }
 }
+
+// Each kind of roll has its own event and check, and all share one feed
+const CHECKS = { [ROLL_EVENT]: cleanRoll, [DAMAGE_EVENT]: cleanDamageRoll }
 
 // ── ONE SHARED CHANNEL PER CAMPAIGN ───────────────────────────────────────────
 // supabase.channel() returns the existing channel for a repeated topic, even one
@@ -95,6 +101,11 @@ function getStore(campaignId) {
 function update(store, change) {
   store.snapshot = { ...store.snapshot, ...change }
   store.listeners.forEach(listener => listener())
+}
+
+function receiveRoll(store, event, payload) {
+  const roll = CHECKS[event](payload)
+  if (roll) addRoll(store, { ...roll, receivedAt: Date.now(), delivery: 'received' })
 }
 
 function addRoll(store, roll) {
@@ -163,10 +174,8 @@ function openChannel(store) {
   })
   store.channel = channel
   channel
-    .on('broadcast', { event: ROLL_EVENT }, ({ payload }) => {
-      const roll = cleanRoll(payload)
-      if (roll) addRoll(store, { ...roll, receivedAt: Date.now(), delivery: 'received' })
-    })
+    .on('broadcast', { event: ROLL_EVENT }, ({ payload }) => receiveRoll(store, ROLL_EVENT, payload))
+    .on('broadcast', { event: DAMAGE_EVENT }, ({ payload }) => receiveRoll(store, DAMAGE_EVENT, payload))
     .on('broadcast', { event: TARGETS_EVENT }, ({ payload }) => receiveTargets(store, payload))
     .on('broadcast', { event: ASK_TARGETS_EVENT }, () => replyWithTargets(store))
     .subscribe((status) => {
@@ -203,10 +212,10 @@ function connect(campaignId) {
   }
 }
 
-async function shareRoll(campaignId, character, result) {
+async function shareRoll(campaignId, event, character, result) {
   const store = getStore(campaignId)
-  const roll = cleanRoll({ ...result, id: newId(), character })
-  if (!roll) { console.error('Combat roll could not be shared: unexpected format'); return }
+  const roll = CHECKS[event]({ ...result, id: newId(), character })
+  if (!roll) { console.error('Roll could not be shared: unexpected format'); return }
 
   const { channel } = store
   const isLive = Boolean(channel) && store.snapshot.status === 'live'
@@ -214,8 +223,8 @@ async function shareRoll(campaignId, character, result) {
   if (!isLive) return
 
   let outcome
-  try { outcome = await channel.send({ type: 'broadcast', event: ROLL_EVENT, payload: roll }) }
-  catch (error) { console.error('Error sharing combat roll:', error) }
+  try { outcome = await channel.send({ type: 'broadcast', event, payload: roll }) }
+  catch (error) { console.error('Error sharing roll:', error) }
   const delivery = outcome === 'ok' ? 'shared' : 'failed'
   update(store, { rolls: store.snapshot.rolls.map(r => (r.id === roll.id ? { ...r, delivery } : r)) })
 }
@@ -245,10 +254,13 @@ export function useCampaignRolls(campaignId) {
   const { rolls, status } = useCampaignSnapshot(campaignId)
 
   const share = useCallback((character, result) => {
-    if (campaignId) shareRoll(campaignId, character, result)
+    if (campaignId) shareRoll(campaignId, ROLL_EVENT, character, result)
+  }, [campaignId])
+  const shareDamage = useCallback((character, result) => {
+    if (campaignId) shareRoll(campaignId, DAMAGE_EVENT, character, result)
   }, [campaignId])
 
-  return { rolls, status, shareRoll: share }
+  return { rolls, status, shareRoll: share, shareDamage }
 }
 
 // Only the GM's list should call setTargets: it makes this browser the owner

@@ -1,0 +1,240 @@
+import { useState } from 'react'
+import { SHIELD_SLOT } from '../utils/combatRoll'
+import {
+  LOCATIONS, carriedOver, chooseLocation, damageText, locationText, outcomeLines, parseDamage, rollDamage,
+} from '../utils/damageRoll'
+import { useCampaignRolls, useCampaignTargets } from '../utils/campaignRolls'
+import { blankTarget } from '../utils/targets'
+import TargetEditor from './TargetEditor'
+
+// ── STYLES ────────────────────────────────────────────────────────────────────
+const label = {
+  fontSize: '.58rem', letterSpacing: '.18em', color: 'var(--text3)',
+  textTransform: 'uppercase', marginBottom: 4, display: 'block',
+}
+const field = {
+  width: '100%', background: 'var(--bg2)', border: '1px solid var(--border)', color: 'var(--text)',
+  borderRadius: 4, padding: '7px 8px', fontFamily: 'Georgia, serif', fontSize: '.9rem',
+}
+const smallButton = {
+  padding: '7px 12px', background: 'none', border: '1px solid var(--border)', color: 'var(--gold2)',
+  borderRadius: 4, cursor: 'pointer', fontFamily: 'Georgia, serif', fontSize: '.85rem',
+}
+const problemText = { marginTop: 6, fontSize: '.8rem', color: '#c94a4a' }
+
+// The macro's colours: hotter as more HP is lost
+function hpColor(hpLost) {
+  if (hpLost >= 8) return '#ff3b3b'
+  if (hpLost >= 5) return '#ff6b3d'
+  if (hpLost >= 3) return '#ff9f43'
+  return '#ffd166'
+}
+
+// ── RESULT ────────────────────────────────────────────────────────────────────
+// One hand's result. `before` is the offhand, when it went first.
+// compact: the smaller version used in the roll feed
+export function DamageHand({ hand, before, targetName, compact = false }) {
+  const notes = before ? carriedOver(before, hand) : []
+  const critSources = [
+    hand.crits.rolled > 0 && `${hand.crits.rolled} rolled`,
+    hand.crits.rear > 0 && `${hand.crits.rear} from the rear`,
+    hand.crits.location > 0 && `${hand.crits.location} from targeting`,
+  ].filter(Boolean)
+
+  return (
+    <div style={compact ? { marginTop: 4 } : {
+      flex: '1 1 220px', minWidth: 0, background: 'var(--bg2)', border: '1px solid var(--border)', borderRadius: 6, padding: '10px 12px',
+    }}>
+      {!compact && <span style={label}>{hand.hand === 'main' ? 'Main Hand' : 'Offhand (first)'}</span>}
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 10 }}>
+        <span style={{ minWidth: 0, overflowWrap: 'anywhere', ...(compact ? {} : { color: 'var(--gold2)', fontWeight: 600 }) }}>
+          {hand.label}{compact && hand.hand === 'offhand' ? ' (offhand)' : ''}
+        </span>
+        <span style={{ flexShrink: 0, color: 'var(--gold2)', fontWeight: 600 }}>{locationText(hand)}</span>
+      </div>
+      <div style={{ fontSize: '.78rem', color: 'var(--text3)', overflowWrap: 'anywhere', lineHeight: 1.5 }}>
+        <div>Targeting {hand.targeting} (d20: {hand.d20}, Precision {hand.precision}, Evasion {hand.evasion})</div>
+        {hand.place !== 'evaded' && <div>Damage {hand.damage.total}: {damageText(hand)}</div>}
+        {!compact && hand.place !== 'evaded' && critSources.length > 0 && <div>Crits: {critSources.join(', ')}</div>}
+        {notes.length > 0 && <div style={{ color: 'var(--text2)' }}>After the offhand: {notes.join(', ')}</div>}
+      </div>
+      {hand.outcome && outcomeLines(hand, targetName).map(({ tone, text }) => (
+        <div key={text} style={{
+          overflowWrap: 'anywhere',
+          ...(tone === 'hp' ? { color: hpColor(hand.hpLost), fontWeight: 700, fontSize: compact ? '.9rem' : '1.05rem' }
+            : tone === 'none' ? { color: '#9ad0ec', fontWeight: 700 }
+              : { color: 'var(--text2)', fontSize: '.82rem' }),
+        }}>{text}</div>
+      ))}
+    </div>
+  )
+}
+
+// ── ROLLER ────────────────────────────────────────────────────────────────────
+
+// Boxes hold text while typing. Returns null if it isn't a whole number in range.
+function parseWhole(text, min, max) {
+  const value = /^-?\d{1,4}$/.test(text.trim()) ? Number(text) : NaN
+  return value >= min && value <= max ? value : null
+}
+
+function NumberField({ name, value, invalid, onChange, min }) {
+  return (
+    <label style={{ flex: '1 1 84px' }}>
+      <span style={label}>{name}</span>
+      <input type="number" step="1" min={min} value={value} aria-invalid={invalid} onChange={e => onChange(e.target.value)}
+        style={{ ...field, ...(invalid ? { border: '1px solid #c94a4a' } : {}) }} />
+    </label>
+  )
+}
+
+function missingDamage(slot) {
+  try { parseDamage(slot.formDamage ?? slot.damageDie); return false }
+  catch { return true }
+}
+
+// Weapons, stance and Ferocity come from the combat roller above it.
+// hit: { mov, main, offhand } as typed, with crits filled in by the last combat roll
+export default function DamageRoller({
+  character, stats, slots, mainIndex, offIndex, waveRank, stoneRank, ferocityLevel, levelMissing, hit, onHitChange,
+}) {
+  const { targets, status } = useCampaignTargets(character.campaignId)
+  const { shareDamage } = useCampaignRolls(character.campaignId)
+  const [targetChoice, setTargetChoice] = useState('')
+  const [custom, setCustom] = useState(null)
+  const [draft, setDraft] = useState(null) // the custom target in the form
+  const [rear, setRear] = useState(false)
+  const [extra, setExtra] = useState('0')
+  const [attack, setAttack] = useState(null) // the last damage roll, with what it was rolled against
+
+  const target = targetChoice === 'custom' ? custom : targets.find(t => t.id === targetChoice) ?? null
+  const isDual = offIndex !== null && offIndex !== mainIndex && offIndex !== SHIELD_SLOT
+  const attacking = [mainIndex, isDual ? offIndex : null].filter(index => index !== null).map(index => slots[index])
+  const noDamage = attacking.find(missingDamage)
+
+  const mov = parseWhole(hit.mov, 0, 999)
+  const mainCrits = parseWhole(hit.main, 0, 99)
+  const offCrits = isDual ? parseWhole(hit.offhand, 0, 99) : 0
+  const extraDamage = extra.trim() === '' ? 0 : parseWhole(extra, -999, 999)
+  const waiting = attack?.progress.waiting ?? null
+
+  // The first thing standing in the way of a roll
+  const problem = mainIndex === null ? 'Choose a main hand weapon.'
+    : noDamage ? `${stats.activeForm && noDamage.name === 'Unarmed' ? stats.activeForm : noDamage.slotLabel || noDamage.name} has no attack damage, so it can't roll damage.`
+      : levelMissing ? 'Enter a Ferocity spell level of 1 or more.'
+        : waiting ? 'Pick a body part to finish this attack.'
+          : !target ? 'Choose a target.'
+            : hit.mov.trim() === '' ? 'Enter the Margin of Victory.'
+              : [mov, mainCrits, offCrits, extraDamage].includes(null) ? 'Numbers outlined in red must be whole numbers in range.'
+                : ''
+
+  const update = (next) => {
+    setAttack(next)
+    if (!next.progress.waiting) {
+      shareDamage(character.name, { target: next.targetName, mov: next.mov, rear: next.rear, hands: next.progress.results })
+    }
+  }
+  const handleRoll = () => {
+    const progress = rollDamage({
+      slots, mainIndex, offIndex, target, mov, mainCrits, offCrits, rear, waveRank, stoneRank, extraDamage, ferocityLevel,
+      hasBackstab: (parseInt(character.martialSkills?.Backstab?.rank) || 0) > 0,
+      damageBonus: stats.damageBonus,
+      hasCommittedStrikes: stats.committedStrikesRank > 0,
+      hasForm: Boolean(stats.activeForm),
+    })
+    update({ progress, targetName: target.name, mov, rear })
+  }
+  const pick = (location) => update({ ...attack, progress: chooseLocation(attack.progress, location) })
+
+  const chooseTarget = (choice) => {
+    setTargetChoice(choice)
+    setDraft(choice === 'custom' && !custom ? blankTarget() : null)
+  }
+  const cancelDraft = () => {
+    setDraft(null)
+    if (!custom) setTargetChoice('')
+  }
+  const saveDraft = (saved) => {
+    setCustom(saved)
+    setDraft(null)
+  }
+
+  return (
+    <div style={{ marginTop: 16, paddingTop: 14, borderTop: '1px solid var(--border)' }}>
+      <span style={{ ...label, color: 'var(--gold)', letterSpacing: '.2em', fontSize: '.65rem', marginBottom: 10 }}>Melee Damage Roll</span>
+
+      <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'flex-end', marginBottom: 12 }}>
+        <label style={{ flex: '1 1 180px', minWidth: 0 }}>
+          <span style={label}>Target</span>
+          <select value={targetChoice === 'custom' || target ? targetChoice : ''} onChange={e => chooseTarget(e.target.value)} style={field}>
+            <option value="">Choose a target</option>
+            {targets.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
+            <option value="custom">{custom ? `Custom: ${custom.name}` : 'Custom…'}</option>
+          </select>
+        </label>
+        {targetChoice === 'custom' && custom && !draft && (
+          <button type="button" onClick={() => setDraft(custom)} style={smallButton}>Edit Custom</button>
+        )}
+        <label style={{ flex: '0 1 110px' }}>
+          <span style={label}>Attack From</span>
+          <select value={rear ? 'rear' : 'front'} onChange={e => setRear(e.target.value === 'rear')} style={field}>
+            <option value="front">Front</option>
+            <option value="rear">Rear</option>
+          </select>
+        </label>
+      </div>
+      {targets.length === 0 && status !== 'none' && (
+        <div style={{ marginBottom: 12, fontSize: '.8rem', color: 'var(--text3)' }}>
+          No targets from your GM yet. They arrive while the GM has the app open, or you can use Custom.
+        </div>
+      )}
+      {draft && (
+        <div style={{ marginBottom: 12 }}>
+          <TargetEditor key={draft.id} target={draft} onSave={saveDraft} onCancel={cancelDraft} saveLabel="Use Target" />
+        </div>
+      )}
+
+      <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'flex-end', marginBottom: 12 }}>
+        <NumberField name={isDual ? 'Best MoV' : 'MoV'} min="0" value={hit.mov} invalid={hit.mov.trim() !== '' && mov === null} onChange={text => onHitChange({ mov: text })} />
+        <NumberField name={isDual ? 'Main Crits' : 'Crits'} min="0" value={hit.main} invalid={mainCrits === null} onChange={text => onHitChange({ main: text })} />
+        {isDual && <NumberField name="Offhand Crits" min="0" value={hit.offhand} invalid={offCrits === null} onChange={text => onHitChange({ offhand: text })} />}
+        <NumberField name="Extra Damage" value={extra} invalid={extraDamage === null} onChange={setExtra} />
+      </div>
+
+      <button onClick={handleRoll} disabled={problem !== ''} style={{
+        width: '100%', padding: '10px 20px', borderRadius: 5, fontFamily: 'Georgia, serif', fontSize: '1rem', letterSpacing: '.08em',
+        background: problem ? 'var(--bg2)' : 'rgba(201,168,76,.15)',
+        border: `1px solid ${problem ? 'var(--border)' : 'var(--gold)'}`,
+        color: problem ? 'var(--text3)' : 'var(--gold2)',
+        cursor: problem ? 'not-allowed' : 'pointer',
+      }}>Roll Damage</button>
+      {problem && <div style={problem.startsWith('Numbers') || noDamage ? problemText : { ...problemText, color: 'var(--text3)' }}>{problem}</div>}
+
+      {attack && (
+        <div aria-live="polite" style={{ marginTop: 14 }}>
+          <div style={{ marginBottom: 8, fontSize: '.85rem', color: 'var(--text2)', overflowWrap: 'anywhere' }}>
+            Against {attack.targetName}{attack.rear ? ', from the rear' : ''} · MoV {attack.mov}
+          </div>
+          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+            {attack.progress.results.map((hand, i) => (
+              <DamageHand key={hand.hand} hand={hand} before={attack.progress.results[i - 1]} targetName={attack.targetName} />
+            ))}
+            {waiting && <DamageHand hand={waiting} before={attack.progress.results[0]} targetName={attack.targetName} />}
+          </div>
+          {waiting && (
+            <div style={{ marginTop: 10, padding: '10px 12px', border: '1px solid var(--gold)', borderRadius: 6 }}>
+              <div style={{ marginBottom: 8, color: 'var(--gold2)', fontSize: '.9rem' }}>
+                {waiting.label} can hit anywhere. Pick a body part:
+              </div>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                {Object.entries(LOCATIONS).map(([key, name]) => (
+                  <button key={key} type="button" onClick={() => pick(key)} style={smallButton}>{name}</button>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
