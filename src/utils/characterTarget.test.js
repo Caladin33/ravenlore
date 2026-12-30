@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { DEFAULT_DEFENSE, characterTarget, resolveDefense } from './characterTarget.js'
+import { DEFAULT_DEFENSE, characterTarget, cleanDefendAnswer, cleanDefendAsk, resolveDefense } from './characterTarget.js'
 import { SHIELD_SLOT, rollCombat } from './combatRoll.js'
 import { resolveDamage } from './damageRoll.js'
 
@@ -118,4 +118,35 @@ test('Wind Stance adds its rank to Evasion', () => {
   const monk = { name: 'Bo', arcaneSkills: { 'Wind Stance': { rank: 4 } } }
   assert.equal(targetOf(monk, { stance: 'wind' }).windRank, 4)
   assert.equal(targetOf(monk).windRank, 0)
+})
+
+// ── DEFENSE MESSAGES ──────────────────────────────────────────────────────────
+test('checks the GM\'s request to defend', () => {
+  const ask = { id: 'a', npcId: 'g', npcName: 'Goblin', characterId: 'k' }
+  assert.deepEqual(cleanDefendAsk({ ...ask, extra: 1 }), ask)
+  assert.equal(cleanDefendAsk({ ...ask, npcName: 5 }).npcName, 'An NPC')
+  for (const bad of [null, {}, { ...ask, id: '' }, { ...ask, npcId: 3 }, { ...ask, characterId: undefined }]) assert.equal(cleanDefendAsk(bad), null)
+})
+
+test('checks the player\'s answer', () => {
+  const setup = setupOf(shielded)
+  const answer = {
+    id: 'a', declined: false, roll: rollCombat(setup),
+    defense: { main: 0, off: SHIELD_SLOT, actions: 3, stance: 'none', ferocity: false, ferocityLevel: '1' },
+  }
+  const clean = cleanDefendAnswer(answer)
+  assert.deepEqual([clean.id, clean.declined, clean.defense], ['a', false, answer.defense])
+  assert.deepEqual(clean.roll.hands.map(h => [h.label, h.total, h.dice]), answer.roll.hands.map(h => [h.label, h.total, h.dice]))
+  assert.deepEqual(cleanDefendAnswer({ id: 'a', declined: true, roll: 'x' }), { id: 'a', declined: true })
+
+  const [hand] = answer.roll.hands
+  assert.equal(cleanDefendAnswer({ ...answer, roll: { ...answer.roll, hands: [{ ...hand, total: 999 }] } }).roll.hands[0].total, hand.total)
+
+  const withDefense = (change) => ({ ...answer, defense: { ...answer.defense, ...change } })
+  const bad = [
+    null, {}, { ...answer, id: '' }, { ...answer, roll: null }, { ...answer, roll: { ...answer.roll, hands: [] } }, { ...answer, defense: null },
+    withDefense({ main: 5 }), withDefense({ main: null }), withDefense({ off: '1' }), withDefense({ actions: 7 }),
+    withDefense({ stance: 'toString' }), withDefense({ stance: undefined }), withDefense({ ferocity: 'yes' }), withDefense({ ferocityLevel: 4 }),
+  ]
+  bad.forEach((item, i) => assert.equal(cleanDefendAnswer(item), null, `case ${i}`))
 })

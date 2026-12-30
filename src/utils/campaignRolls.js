@@ -1,8 +1,9 @@
-// Live combat rolls, damage rolls and targets for a campaign, sent with Supabase Broadcast.
+// Live combat rolls, damage rolls, targets and requests to defend for a campaign, sent with Supabase Broadcast.
 // Rolls live in memory and are gone after a reload. Targets are saved only in the
 // GM's browser, which sends them to players when they change or a player asks.
 import { useCallback, useEffect, useSyncExternalStore } from 'react'
 import { supabase } from '../supabase'
+import { cleanDefendAnswer, cleanDefendAsk } from './characterTarget'
 import { cleanCombatRoll } from './combatRoll'
 import { cleanDamageRoll } from './damageRoll'
 import { cleanTargetList, loadTargetList, newId, saveTargetList, targetsKey } from './targets'
@@ -11,7 +12,15 @@ const ROLL_EVENT = 'combat-roll'
 const DAMAGE_EVENT = 'damage-roll'
 const TARGETS_EVENT = 'targets'
 const ASK_TARGETS_EVENT = 'ask-targets'
+// An NPC's attack on a character: the GM asks, the player's app says it was seen, and the
+// player answers. The GM's app cancels if it stops waiting.
+const ASK_DEFEND_EVENT = 'defend-ask'
+const DEFEND_SEEN_EVENT = 'defend-seen'
+const DEFEND_ANSWER_EVENT = 'defend-answer'
+const DEFEND_CANCEL_EVENT = 'defend-cancel'
 const MAX_ROLLS = 50
+// No reply in this time means the player doesn't have the character open
+const SEEN_TIMEOUT_MS = 3000
 // Keep the channel briefly after its last user leaves, so moving between
 // pages doesn't drop and rejoin it.
 const RELEASE_DELAY_MS = 5000
@@ -20,7 +29,7 @@ const REPLY_DELAY_MS = 500
 const ONE_DAY_MS = 24 * 60 * 60 * 1000
 
 const NO_TARGETS = { updatedAt: 0, targets: [] }
-const EMPTY = { rolls: [], status: 'none', targetList: NO_TARGETS, targetsSaved: true, targetsSent: true }
+const EMPTY = { rolls: [], status: 'none', targetList: NO_TARGETS, targetsSaved: true, targetsSent: true, asks: [], isAskSeen: false }
 
 // Anyone on the channel can send anything, so every roll is checked and rebuilt.
 // Each kind has its own event and check, and all share one feed.
@@ -41,6 +50,7 @@ function getStore(campaignId) {
       // The browser that edits the targets owns them: it answers players, and
       // ignores lists sent by anyone else
       ownsTargets: saved !== null,
+      pendingAsk: null, // the GM's open request: { id, timer, finish }
       listeners: new Set(),
       snapshot: { ...EMPTY, status: 'connecting', targetList: saved ?? NO_TARGETS },
     })
@@ -113,6 +123,65 @@ window.addEventListener('storage', ({ key }) => {
   }
 })
 
+// ── ASKING A PLAYER TO DEFEND ─────────────────────────────────────────────────
+
+// Returns true if the server confirmed it
+async function send(store, event, payload) {
+  const { channel, snapshot: { status } } = store
+  if (!channel || status !== 'live') return false
+  try { return await channel.send({ type: 'broadcast', event, payload }) === 'ok' }
+  catch (error) {
+    console.error('Error sending message:', error)
+    return false
+  }
+}
+
+// GM: resolves to the player's checked answer, or { offline: true } or { cancelled: true }
+function askToDefend(store, request) {
+  cancelAsk(store)
+  const ask = cleanDefendAsk({ ...request, id: newId() })
+  return new Promise(resolve => {
+    const finish = (outcome) => {
+      if (store.pendingAsk?.id !== ask.id) return
+      clearTimeout(store.pendingAsk.timer)
+      store.pendingAsk = null
+      update(store, { isAskSeen: false })
+      // Take the prompt down, so a late answer isn't left waiting
+      if (outcome.offline || outcome.cancelled) send(store, DEFEND_CANCEL_EVENT, { id: ask.id })
+      resolve(outcome)
+    }
+    store.pendingAsk = { id: ask.id, finish, timer: setTimeout(() => finish({ offline: true }), SEEN_TIMEOUT_MS) }
+    send(store, ASK_DEFEND_EVENT, ask).then(isSent => { if (!isSent) finish({ offline: true }) })
+  })
+}
+
+function cancelAsk(store) {
+  store.pendingAsk?.finish({ cancelled: true })
+}
+
+function receiveSeen(store, payload) {
+  if (!store.pendingAsk || payload?.id !== store.pendingAsk.id) return
+  clearTimeout(store.pendingAsk.timer)
+  update(store, { isAskSeen: true })
+}
+
+function receiveAnswer(store, payload) {
+  const answer = cleanDefendAnswer(payload)
+  if (answer && answer.id === store.pendingAsk?.id) store.pendingAsk.finish(answer)
+}
+
+// Player: only the newest request for each character is kept
+function receiveAsk(store, payload) {
+  const ask = cleanDefendAsk(payload)
+  if (!ask) return
+  const others = store.snapshot.asks.filter(a => a.characterId !== ask.characterId)
+  update(store, { asks: [{ ...ask, receivedAt: Date.now() }, ...others].slice(0, MAX_ROLLS) })
+}
+
+function closeAsk(store, id) {
+  if (store.snapshot.asks.some(a => a.id === id)) update(store, { asks: store.snapshot.asks.filter(a => a.id !== id) })
+}
+
 // ── CHANNEL ───────────────────────────────────────────────────────────────────
 
 function openChannel(store) {
@@ -128,6 +197,10 @@ function openChannel(store) {
     .on('broadcast', { event: DAMAGE_EVENT }, ({ payload }) => receiveRoll(store, DAMAGE_EVENT, payload))
     .on('broadcast', { event: TARGETS_EVENT }, ({ payload }) => receiveTargets(store, payload))
     .on('broadcast', { event: ASK_TARGETS_EVENT }, () => replyWithTargets(store))
+    .on('broadcast', { event: ASK_DEFEND_EVENT }, ({ payload }) => receiveAsk(store, payload))
+    .on('broadcast', { event: DEFEND_SEEN_EVENT }, ({ payload }) => receiveSeen(store, payload))
+    .on('broadcast', { event: DEFEND_ANSWER_EVENT }, ({ payload }) => receiveAnswer(store, payload))
+    .on('broadcast', { event: DEFEND_CANCEL_EVENT }, ({ payload }) => closeAsk(store, payload?.id))
     .subscribe((status) => {
       if (store.channel !== channel) return
       const isLive = status === 'SUBSCRIBED'
@@ -222,4 +295,28 @@ export function useCampaignTargets(campaignId) {
   }, [campaignId])
 
   return { targets: targetList.targets, status, isSaved: targetsSaved, isSent: targetsSent, setTargets: set }
+}
+
+// GM's side. isSeen: the player has the prompt on screen.
+export function useAskToDefend(campaignId) {
+  const { isAskSeen } = useCampaignSnapshot(campaignId)
+
+  const ask = useCallback((request) => askToDefend(getStore(campaignId), request), [campaignId])
+  const cancel = useCallback(() => cancelAsk(getStore(campaignId)), [campaignId])
+
+  return { isSeen: isAskSeen, askToDefend: ask, cancelAsk: cancel }
+}
+
+// Player's side. ask: { id, npcId, npcName, characterId, receivedAt } or null
+export function useDefendAsk(campaignId, characterId) {
+  const { asks } = useCampaignSnapshot(campaignId)
+
+  const markSeen = useCallback((id) => {
+    if (campaignId) send(getStore(campaignId), DEFEND_SEEN_EVENT, { id })
+  }, [campaignId])
+  // Resolves to true if the answer was sent
+  const sendAnswer = useCallback((answer) => send(getStore(campaignId), DEFEND_ANSWER_EVENT, answer), [campaignId])
+  const close = useCallback((id) => closeAsk(getStore(campaignId), id), [campaignId])
+
+  return { ask: asks.find(a => a.characterId === characterId) ?? null, markSeen, sendAnswer, closeAsk: close }
 }

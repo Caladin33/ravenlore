@@ -17,6 +17,7 @@ import { calculate } from './utils/calculator'
 import { useCampaignConnection } from './utils/campaignRolls'
 import { loadCharacters, saveCharacter, savePendingChanges, deleteCharacter, getUserRole } from './characterDB'
 import ConfirmModal from './components/ConfirmModal'
+import DefendPrompt from './components/DefendPrompt'
 import NewPlayerTour from './components/NewPlayerTour'
 import './App.css'
 import HandBook from './pages/HandBook'
@@ -514,6 +515,10 @@ const handleWizardComplete = async (newCharacter) => {
           onConfirm={confirmModal.onConfirm}
           onCancel={() => setConfirmModal(null)}
         />
+      )}
+      {/* For the character's own player, never a GM who has opened the sheet */}
+      {isCharacterPage && !gmModeActive && selectedCharacter._rowId && (
+        <DefendPrompt key={selectedCharacter._rowId} character={selectedCharacter} />
       )}
       {tourStep !== null && selectedCharacter && (
         <NewPlayerTour

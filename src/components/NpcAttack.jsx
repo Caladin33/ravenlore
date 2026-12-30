@@ -1,7 +1,7 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import armorTables from '../data/armor.json'
 import { calculate } from '../utils/calculator'
-import { useCampaignRolls } from '../utils/campaignRolls'
+import { useAskToDefend, useCampaignRolls } from '../utils/campaignRolls'
 import { DEFAULT_DEFENSE, characterTarget, resolveDefense } from '../utils/characterTarget'
 import { MAX_ACTIONS, MIN_ACTIONS, marginOfVictory, rollCombat } from '../utils/combatRoll'
 import { TARGET_FIELDS, npcSlots } from '../utils/targets'
@@ -16,6 +16,10 @@ const label = {
 const field = {
   width: '100%', background: 'var(--bg2)', border: '1px solid var(--border)', color: 'var(--text)',
   borderRadius: 4, padding: '7px 8px', fontFamily: 'Georgia, serif', fontSize: '.9rem',
+}
+const smallButton = {
+  padding: '4px 10px', background: 'none', border: '1px solid var(--border)', color: 'var(--text2)',
+  borderRadius: 4, cursor: 'pointer', fontFamily: 'Georgia, serif', fontSize: '.78rem',
 }
 const side = { margin: '10px 0 8px', color: 'var(--text2)', overflowWrap: 'anywhere' }
 const handRow = { display: 'flex', gap: 10, flexWrap: 'wrap' }
@@ -55,6 +59,7 @@ function withChanges(target, changes) {
 // loadCharacters: gets this campaign's characters again, straight from the database
 export default function NpcAttack({ npc, mode, win, campaignId, targets, characters, loadCharacters, onClose }) {
   const { shareRoll } = useCampaignRolls(campaignId)
+  const { isSeen, askToDefend, cancelAsk } = useAskToDefend(campaignId)
   const [opponentId, setOpponentId] = useState(win?.opponentId ?? '')
   const [hit, setHit] = useState(win ? { ...NO_HIT, mov: String(win.mov), main: win.main, offhand: win.offhand } : NO_HIT)
   const [reloaded, setReloaded] = useState(null) // the opponent's newest sheet
@@ -65,6 +70,13 @@ export default function NpcAttack({ npc, mode, win, campaignId, targets, charact
   const [result, setResult] = useState(null)
   const [isRolling, setIsRolling] = useState(false)
   const [problem, setProblem] = useState('')
+  const [isAsking, setIsAsking] = useState(false) // waiting for the player to defend
+  const [gmDefends, setGmDefends] = useState(false) // the GM chooses the character's defense
+  const [hasAnswered, setHasAnswered] = useState(false) // the form shows what the player chose
+  const [notice, setNotice] = useState('')
+
+  // Closing the panel takes the prompt off the player's screen
+  useEffect(() => cancelAsk, [cancelAsk])
 
   const others = targets.filter(t => t.id !== npc.id)
   const enemyNpc = others.find(t => t.id === opponentId) ?? null
@@ -80,6 +92,9 @@ export default function NpcAttack({ npc, mode, win, campaignId, targets, charact
     setChanges({})
     setHit(NO_HIT)
     setProblem('')
+    setGmDefends(false)
+    setHasAnswered(false)
+    setNotice('')
   }
   const chooseExtra = (checked) => {
     setIsExtra(checked)
@@ -101,16 +116,47 @@ export default function NpcAttack({ npc, mode, win, campaignId, targets, charact
   const canFight = !isExtra && (enemyNpc ? enemyNpc.attack !== null : Boolean(character))
   const combatProblem = !opponentId || (!enemyNpc && !character) ? 'Choose who to attack.'
     : character && !sheet ? `${character.name}'s sheet can't be read.`
-      : canFight && sheet?.setup.levelMissing ? 'Enter a Ferocity spell level of 1 or more.'
+      : canFight && gmDefends && sheet?.setup.levelMissing ? 'Enter a Ferocity spell level of 1 or more.'
         : canFight && sheet && sheet.setup.mainIndex === null ? `${character.name} has no weapon to defend with. Use Extra attacker instead.` : ''
+
+  const asksPlayer = canFight && character !== null && !gmDefends
+  const showsForm = sheet && !isAsking && (mode === 'damage' || gmDefends || hasAnswered)
+
+  // Returns the player's roll, or null if there isn't one
+  const askPlayer = async () => {
+    setIsAsking(true)
+    const answer = await askToDefend({ npcId: npc.id, npcName: npc.name, characterId: opponentId })
+    setIsAsking(false)
+    if (answer.cancelled) return null
+    if (answer.offline || answer.declined) {
+      setGmDefends(true)
+      setNotice(answer.offline
+        ? `${character.name} isn't online. Choose how they defend, then roll.`
+        : `${character.name}'s player asked you to roll. Choose how they defend, then roll.`)
+      return null
+    }
+    setDefense(answer.defense) // the damage roll needs their shield and stance too
+    setHasAnswered(true)
+    return answer.roll
+  }
+  const defendForThem = () => {
+    cancelAsk()
+    setGmDefends(true)
+    setNotice('')
+  }
 
   const rollForCombat = async () => {
     setProblem('')
+    setNotice('')
+    setResult(null)
     setIsRolling(true)
     try {
       let defender = null
       if (canFight && enemyNpc) defender = rollCombat({ ...npcSlots(enemyNpc), actions: enemyNpc.attack.actions })
-      if (canFight && character) {
+      if (asksPlayer) {
+        defender = await askPlayer()
+        if (!defender) return
+      } else if (canFight && character) {
         const read = await loadSheet()
         if (!read) return
         if (read.setup.mainIndex === null) {
@@ -161,16 +207,13 @@ export default function NpcAttack({ npc, mode, win, campaignId, targets, charact
     <div style={{ marginTop: 8, padding: '12px 14px', background: 'var(--surface)', border: '1px solid var(--border2)', borderRadius: 6 }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', gap: 10, marginBottom: 10 }}>
         <span style={{ color: 'var(--gold2)', overflowWrap: 'anywhere', minWidth: 0 }}>{npc.name} attacks</span>
-        <button type="button" onClick={onClose} style={{
-          padding: '4px 10px', background: 'none', border: '1px solid var(--border)', color: 'var(--text2)',
-          borderRadius: 4, cursor: 'pointer', fontFamily: 'Georgia, serif', fontSize: '.78rem',
-        }}>Close</button>
+        <button type="button" onClick={onClose} style={smallButton}>Close</button>
       </div>
 
       <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'flex-end', marginBottom: 12 }}>
         <label style={{ flex: '1 1 180px', minWidth: 0 }}>
           <span style={label}>Opponent</span>
-          <select value={target ? opponentId : ''} onChange={e => chooseOpponent(e.target.value)} style={field}>
+          <select value={target ? opponentId : ''} disabled={isRolling} onChange={e => chooseOpponent(e.target.value)} style={field}>
             <option value="">Choose who to attack</option>
             {characters.length > 0 && (
               <optgroup label="Characters">
@@ -188,21 +231,22 @@ export default function NpcAttack({ npc, mode, win, campaignId, targets, charact
           <>
             <label style={{ flex: '0 1 110px' }}>
               <span style={label}>NPC Actions</span>
-              <select value={actions} onChange={e => setActions(Number(e.target.value))} style={field}>
+              <select value={actions} disabled={isRolling} onChange={e => setActions(Number(e.target.value))} style={field}>
                 {Array.from({ length: MAX_ACTIONS - MIN_ACTIONS + 1 }, (_, i) => MIN_ACTIONS + i)
                   .map(n => <option key={n} value={n}>{n}</option>)}
               </select>
             </label>
             <label title="Someone else is already fighting this opponent, so they don't roll again"
               style={{ display: 'flex', alignItems: 'center', gap: 8, minHeight: 34, cursor: 'pointer', color: 'var(--text2)' }}>
-              <input type="checkbox" checked={isExtra} onChange={e => chooseExtra(e.target.checked)} />
+              <input type="checkbox" checked={isExtra} disabled={isRolling} onChange={e => chooseExtra(e.target.checked)} />
               Extra attacker
             </label>
           </>
         )}
       </div>
 
-      {sheet && (
+      {notice && <div role="status" style={{ marginBottom: 8, color: 'var(--gold2)', overflowWrap: 'anywhere' }}>{notice}</div>}
+      {showsForm && (
         <div style={{ marginBottom: 12 }}>
           <div style={side}>How {character.name} defends</div>
           <DefenseForm defense={defense} setup={sheet.setup} onChange={setDefense} />
@@ -217,7 +261,16 @@ export default function NpcAttack({ npc, mode, win, campaignId, targets, charact
             border: `1px solid ${canRoll ? 'var(--gold)' : 'var(--border)'}`,
             color: canRoll ? 'var(--gold2)' : 'var(--text3)',
             cursor: canRoll ? 'pointer' : 'not-allowed',
-          }}>{isRolling ? 'Rolling…' : 'Roll Combat'}</button>
+          }}>{isAsking ? `Waiting for ${character?.name ?? 'the player'}…` : isRolling ? 'Rolling…' : asksPlayer ? `Ask ${character.name} to Defend` : 'Roll Combat'}</button>
+          {canFight && character && (isAsking || !isRolling) && (
+            <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center', marginTop: 8, fontSize: '.8rem', color: 'var(--text3)' }}>
+              {isAsking && <span role="status">{isSeen ? 'They have the prompt on screen.' : 'Checking if they are online…'}</span>}
+              {gmDefends
+                ? <button type="button" onClick={() => { setGmDefends(false); setNotice('') }} style={smallButton}>Ask the player instead</button>
+                : <button type="button" onClick={defendForThem} style={smallButton}>Roll for them</button>}
+              {isAsking && <button type="button" onClick={cancelAsk} style={smallButton}>Cancel attack</button>}
+            </div>
+          )}
           {(combatProblem || problem) && (
             <div style={{ marginTop: 6, fontSize: '.8rem', color: problem ? '#c94a4a' : 'var(--text3)' }}>{combatProblem || problem}</div>
           )}

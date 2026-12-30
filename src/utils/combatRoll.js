@@ -149,7 +149,7 @@ function cleanHand(hand, actions) {
 }
 
 // One side's roll: what rollCombat() returns
-function cleanSide(side) {
+export function cleanSide(side) {
   if (!isWhole(side?.actions, 0, MAX_ACTIONS) || !isWhole(side.waveBonus, 0, 999)) return null
   if (side.ferocityLevel !== null && !isWhole(side.ferocityLevel, 1, 999)) return null
   if (!Array.isArray(side.hands) || side.hands.length < 1 || side.hands.length > 2) return null
@@ -181,4 +181,19 @@ export function cleanCombatRoll(roll) {
     defender,
     mov: defender ? marginOfVictory(attacker, defender) : null,
   }
+}
+
+// ── FEROCITY STORAGE (this device only, never saved to the character) ─────────
+const ferocityKey = (character) => `rl_ferocity_${character._rowId || character.name}`
+
+export function loadFerocity(character) {
+  try {
+    const saved = JSON.parse(localStorage.getItem(ferocityKey(character)))
+    return { active: saved?.active === true, level: String(saved?.level ?? '1') }
+  } catch { return { active: false, level: '1' } }
+}
+
+export function storeFerocity(character, ferocity) {
+  try { localStorage.setItem(ferocityKey(character), JSON.stringify(ferocity)) }
+  catch { /* storage unavailable: Ferocity still works until reload */ }
 }

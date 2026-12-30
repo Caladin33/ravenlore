@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import {
-  DEFAULT_ACTIONS, MAX_ACTIONS, MIN_ACTIONS, SHIELD_SLOT, effectiveExpertise, marginOfVictory, rollCombat,
+  DEFAULT_ACTIONS, MAX_ACTIONS, MIN_ACTIONS, SHIELD_SLOT, effectiveExpertise, loadFerocity, marginOfVictory, rollCombat,
+  storeFerocity,
 } from '../utils/combatRoll'
 import { useCampaignRolls, useCampaignTargets } from '../utils/campaignRolls'
 import { npcSlots } from '../utils/targets'
@@ -29,21 +30,6 @@ const checkRow = {
 const STANCES = { wave: 'Wave Stance', stone: 'Stone Stance' }
 // MoV is often 0 (opportunity attacks and reckless attacks), so it starts there
 const NO_HIT = { mov: '0', main: '0', offhand: '0', lostBy: 0 }
-
-// ── FEROCITY STORAGE (this device only, never saved to the character) ─────────
-const ferocityKey = (character) => `rl_ferocity_${character._rowId || character.name}`
-
-function loadFerocity(character) {
-  try {
-    const saved = JSON.parse(localStorage.getItem(ferocityKey(character)))
-    return { active: saved?.active === true, level: String(saved?.level ?? '1') }
-  } catch { return { active: false, level: '1' } }
-}
-
-function storeFerocity(character, ferocity) {
-  try { localStorage.setItem(ferocityKey(character), JSON.stringify(ferocity)) }
-  catch { /* storage unavailable: Ferocity still works until reload */ }
-}
 
 // "4" -> 4, anything that is not a whole number of 1 or more -> null
 function parseLevel(text) {
@@ -86,8 +72,10 @@ export function HandResult({ hand }) {
   )
 }
 
-export function MovBanner({ mov, winner }) {
-  const color = mov > 0 ? '#5cb85c' : mov < 0 ? '#ff6b5e' : 'var(--gold2)'
+// forDefender: colours it for the side being attacked, who wants a negative MoV
+export function MovBanner({ mov, winner, forDefender = false }) {
+  const good = forDefender ? -mov : mov
+  const color = good > 0 ? '#5cb85c' : good < 0 ? '#ff6b5e' : 'var(--gold2)'
   return (
     <div style={{
       display: 'flex', alignItems: 'baseline', justifyContent: 'center', flexWrap: 'wrap', gap: '2px 14px',

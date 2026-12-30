@@ -1,6 +1,6 @@
 // Turns a character's sheet into something an NPC can attack.
 // Pure functions: `stats` comes from calculate() and `armorTables` is data/armor.json.
-import { DEFAULT_ACTIONS, SHIELD_SLOT } from './combatRoll.js'
+import { DEFAULT_ACTIONS, MAX_ACTIONS, MIN_ACTIONS, SHIELD_SLOT, cleanSide } from './combatRoll.js'
 import { COMMITTED_STRIKES_WEAPONS, LOCATIONS } from './damageRoll.js'
 import { blankTarget } from './targets.js'
 
@@ -89,4 +89,35 @@ export function characterTarget({ character, stats, setup, armorTables }) {
     breaches: forEachPart(part => (immuneToBreaches.includes(part) ? 0 : count(armor[part]?.breaches))),
     immuneToBreaches,
   }
+}
+
+// ── CHECKING DEFENSE MESSAGES ─────────────────────────────────────────────────
+// These arrive over a public channel, so each is rebuilt from known fields.
+
+const cleanText = (value, max) => (typeof value === 'string' ? value.trim().slice(0, max) : '')
+const isWhole = (value, min, max) => Number.isInteger(value) && value >= min && value <= max
+
+// From the GM: { id, npcId, npcName, characterId }
+export function cleanDefendAsk(ask) {
+  const id = cleanText(ask?.id, 64)
+  const npcId = cleanText(ask?.npcId, 64)
+  const characterId = cleanText(ask?.characterId, 64)
+  if (!id || !npcId || !characterId) return null
+  return { id, npcId, npcName: cleanText(ask.npcName, 60) || 'An NPC', characterId }
+}
+
+// From the player: { id, declined: true }, or { id, declined: false, roll, defense }
+// roll is what rollCombat() returned, and defense holds the choices behind it
+export function cleanDefendAnswer(answer) {
+  const id = cleanText(answer?.id, 64)
+  if (!id) return null
+  if (answer.declined === true) return { id, declined: true }
+
+  const roll = cleanSide(answer.roll)
+  const { main, off, actions, stance, ferocity, ferocityLevel } = answer.defense ?? {}
+  if (!roll || !isWhole(main, 0, SHIELD_SLOT) || (off !== null && !isWhole(off, 0, SHIELD_SLOT))) return null
+  if (!isWhole(actions, MIN_ACTIONS, MAX_ACTIONS) || typeof ferocity !== 'boolean') return null
+  if (stance !== 'none' && !Object.hasOwn(DEFENSE_STANCES, String(stance))) return null
+  if (typeof ferocityLevel !== 'string') return null
+  return { id, declined: false, roll, defense: { main, off, actions, stance, ferocity, ferocityLevel: ferocityLevel.slice(0, 3) } }
 }
