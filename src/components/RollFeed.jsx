@@ -1,0 +1,72 @@
+import { useCampaignRolls } from '../utils/campaignRolls'
+
+const STATUS = {
+  connecting: { text: 'Connecting…', color: 'var(--text3)' },
+  live: { text: '● Live', color: '#4a9e4a' },
+  offline: { text: 'Not connected', color: '#c94a4a' },
+}
+const DELIVERY = {
+  sending: { text: 'sending…', color: 'var(--text3)' },
+  failed: { text: 'not shared', color: '#c94a4a' },
+}
+const label = {
+  fontSize: '.58rem', letterSpacing: '.18em', color: 'var(--gold)', textTransform: 'uppercase',
+}
+const box = {
+  background: 'var(--bg2)', border: '1px solid var(--border)', borderRadius: 6,
+  padding: '10px 12px', fontFamily: 'Georgia, serif', fontSize: '.85rem', color: 'var(--text2)',
+}
+
+function FeedHand({ hand }) {
+  const kept = hand.dice.filter(die => die.kept).map(die => die.value)
+  return (
+    <div style={{ display: 'flex', gap: 10, justifyContent: 'space-between', alignItems: 'baseline' }}>
+      <span style={{ minWidth: 0, overflowWrap: 'anywhere' }}>
+        {hand.label}{hand.hand === 'offhand' ? ' (offhand)' : ''}
+        <span style={{ color: 'var(--text3)', fontSize: '.78rem' }}>
+          {' '}{hand.combatDie}: {kept.join(' + ') || '0'} + {hand.expertise}
+        </span>
+      </span>
+      <span style={{ flexShrink: 0, color: 'var(--gold2)', fontWeight: 600 }}>
+        {hand.isCrit && <span style={{ fontSize: '.7rem', letterSpacing: '.1em', marginRight: 8 }}>CRITICAL HIT</span>}
+        {hand.total}
+      </span>
+    </div>
+  )
+}
+
+export default function RollFeed({ campaignId, title = 'Campaign Rolls' }) {
+  const { rolls, status } = useCampaignRolls(campaignId)
+
+  if (status === 'none') {
+    return <div style={{ ...box, color: 'var(--text3)' }}>No campaign chosen, so rolls stay on this screen. You can pick one in Bio.</div>
+  }
+
+  return (
+    <div style={box}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 10, marginBottom: 6 }}>
+        <span style={label}>{title}</span>
+        <span role="status" style={{ fontSize: '.75rem', color: STATUS[status].color }}>{STATUS[status].text}</span>
+      </div>
+      {rolls.length === 0
+        ? <div style={{ color: 'var(--text3)' }}>No rolls yet.</div>
+        : (
+          <div style={{ maxHeight: 260, overflowY: 'auto' }}>
+            {rolls.map(roll => (
+              <div key={roll.id} style={{ borderTop: '1px solid var(--border)', padding: '7px 4px 7px 0' }}>
+                <div style={{ display: 'flex', flexWrap: 'wrap', columnGap: 10, alignItems: 'baseline', fontSize: '.75rem', color: 'var(--text3)' }}>
+                  <span style={{ color: 'var(--text)', fontSize: '.88rem', overflowWrap: 'anywhere' }}>{roll.character}</span>
+                  <span>{roll.actions} action{roll.actions === 1 ? '' : 's'}</span>
+                  {roll.waveBonus > 0 && <span>Wave +{roll.waveBonus}</span>}
+                  {roll.ferocityLevel !== null && <span>Ferocity {roll.ferocityLevel}</span>}
+                  <span>{new Date(roll.receivedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</span>
+                  {DELIVERY[roll.delivery] && <span style={{ color: DELIVERY[roll.delivery].color }}>{DELIVERY[roll.delivery].text}</span>}
+                </div>
+                {roll.hands.map(hand => <FeedHand key={hand.hand} hand={hand} />)}
+              </div>
+            ))}
+          </div>
+        )}
+    </div>
+  )
+}

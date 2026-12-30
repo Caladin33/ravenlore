@@ -14,6 +14,7 @@ import BioPage from './components/BioPage'
 import CharacterWizard from './components/CharacterWizard'
 import GMView from './components/GMView'
 import { calculate } from './utils/calculator'
+import { useCampaignConnection } from './utils/campaignRolls'
 import { loadCharacters, saveCharacter, savePendingChanges, deleteCharacter, getUserRole } from './characterDB'
 import ConfirmModal from './components/ConfirmModal'
 import NewPlayerTour from './components/NewPlayerTour'
@@ -269,6 +270,9 @@ function App() {
     loadCharacters(user.id).then(({ characters }) => setCharacters(characters || []))
     getUserRole(user.id).then(role => setUserRole(role))
   }, [user])
+
+  // Keeps campaign rolls arriving on every character tab
+  useCampaignConnection(selectedCharacter?.campaignId)
 
   if (authLoading) return <div style={{ minHeight: '100vh', background: 'var(--bg)' }} />
   if (!user) return <Auth onAuth={setUser} />
