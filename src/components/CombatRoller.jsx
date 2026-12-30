@@ -25,7 +25,8 @@ const checkRow = {
 }
 
 const STANCES = { wave: 'Wave Stance', stone: 'Stone Stance' }
-const NO_HIT = { mov: '', main: '0', offhand: '0' }
+// MoV is often 0 (opportunity attacks and reckless attacks), so it starts there
+const NO_HIT = { mov: '0', main: '0', offhand: '0' }
 
 // ── FEROCITY STORAGE (this device only, never saved to the character) ─────────
 const ferocityKey = (character) => `rl_ferocity_${character._rowId || character.name}`
@@ -124,7 +125,7 @@ export default function CombatRoller({ character, stats }) {
   const handleRoll = () => {
     const rolled = rollCombat({ slots, mainIndex, offIndex, actions, waveRank, ferocityLevel })
     setResult(rolled)
-    // A new attack needs a new MoV; crits start from what was just rolled
+    // A new attack puts MoV back to 0; crits start from what was just rolled
     const crits = rolled.hands.map(({ hand, isCrit }) => [hand, isCrit ? '1' : '0'])
     setHit({ ...NO_HIT, ...Object.fromEntries(crits) })
     shareRoll(character.name, rolled)
