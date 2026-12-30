@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  SHIELD_SLOT, dieSides, effectiveExpertise, ferocityExpertise, rollCombat, rollDie, rollHand,
+  SHIELD_SLOT, cleanCombatRoll, dieSides, effectiveExpertise, ferocityExpertise, marginOfVictory, rollCombat, rollDie, rollHand,
 } from './combatRoll.js'
 
 const sword = { name: 'Long Sword', slotLabel: 'Sword', combatDie: 'd10', expertise: 8, critNumber: 18 }
@@ -141,4 +141,64 @@ test('rollDie returns every face and nothing outside 1 to N', () => {
     const seen = new Set(Array.from({ length: 5000 }, () => rollDie(sides)))
     assert.deepEqual([...seen].sort((a, b) => a - b), Array.from({ length: sides }, (_, i) => i + 1))
   }
+})
+
+// ── OPPOSED ROLLS ─────────────────────────────────────────────────────────────
+const rollWith = (options, ...values) => rollCombat({ slots, mainIndex: 0, actions: 2, ...options, roll: fixedDice(...values).roll })
+
+test('MoV is positive for a win, negative for a loss and zero for a tie', () => {
+  const twelve = rollWith({}, 2, 2)
+  assert.equal(marginOfVictory(rollWith({}, 5, 3), twelve), 4)
+  assert.equal(marginOfVictory(rollWith({}, 1, 1), twelve), -2)
+  assert.equal(marginOfVictory(rollWith({}, 1, 3), twelve), 0)
+})
+
+test('MoV compares the best roll from each side', () => {
+  const both = { offIndex: 1 } // axe (+5) rolls first, then sword (+8)
+  assert.equal(marginOfVictory(rollWith(both, 8, 8, 1, 1), rollWith({}, 5, 5)), 21 - 18)
+  assert.equal(marginOfVictory(rollWith({}, 5, 5), rollWith(both, 8, 8, 1, 1)), 18 - 21)
+  assert.equal(marginOfVictory(rollWith(both, 1, 1, 9, 9), rollWith(both, 7, 7, 2, 2)), 26 - 19)
+})
+
+test('the sides can spend different numbers of actions', () => {
+  assert.equal(marginOfVictory(rollWith({ actions: 4 }, 1, 9, 2, 8), rollWith({ actions: 0 })), 25 - 8)
+})
+
+// ── SHARED ROLLS ──────────────────────────────────────────────────────────────
+const shared = (changes) => ({ id: 'x', character: 'Kara', ...rollWith({}, 5, 3), ...changes })
+
+test('sharing check: a roll without a target, including from an older version', () => {
+  const clean = cleanCombatRoll(shared())
+  assert.deepEqual([clean.target, clean.isExtra, clean.defender, clean.mov], [null, false, null, null])
+  assert.equal(clean.hands[0].total, 16)
+})
+
+test('sharing check: works out the MoV itself', () => {
+  const defender = rollWith({ offIndex: 1, actions: 3 }, 1, 2, 3, 4, 5, 6)
+  const clean = cleanCombatRoll(shared({ target: 'Goblin', defender, mov: 999, isExtra: true }))
+  assert.deepEqual([clean.target, clean.mov, clean.isExtra], ['Goblin', 16 - 19, false])
+  assert.deepEqual(clean.defender.hands.map(h => h.total), [10, 19])
+})
+
+test('sharing check: an extra attacker has a target but no MoV', () => {
+  const clean = cleanCombatRoll(shared({ target: 'Goblin', isExtra: true, defender: null }))
+  assert.deepEqual([clean.target, clean.isExtra, clean.defender, clean.mov], ['Goblin', true, null, null])
+})
+
+test('sharing check: rejects bad rolls from either side', () => {
+  const good = rollWith({}, 5, 3)
+  const [hand] = good.hands
+  const badSides = [
+    { ...good, actions: 7 }, { ...good, actions: 3 }, { ...good, waveBonus: -1 }, { ...good, ferocityLevel: 0 }, { ...good, hands: [] },
+    { ...good, hands: [hand, hand] }, { ...good, hands: [{ ...hand, hand: 'foot' }] }, { ...good, hands: [{ ...hand, combatDie: 'd4' }] },
+    { ...good, hands: [{ ...hand, expertise: '8' }] }, { ...good, hands: [{ ...hand, dice: [{ value: 5, kept: true }, { value: 3, kept: false }] }] },
+  ]
+  badSides.forEach((side, i) => {
+    assert.equal(cleanCombatRoll({ id: 'x', character: 'Kara', ...side }), null, `attacker ${i}`)
+    assert.equal(cleanCombatRoll(shared({ target: 'Goblin', defender: side })), null, `defender ${i}`)
+  })
+  assert.equal(cleanCombatRoll(shared({ defender: good })), null, 'a defender needs a name')
+  assert.equal(cleanCombatRoll(shared({ target: 'Goblin', defender: 'x' })), null)
+  assert.equal(cleanCombatRoll(shared({ id: '' })), null)
+  assert.equal(cleanCombatRoll(null), null)
 })

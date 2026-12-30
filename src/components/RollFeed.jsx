@@ -36,6 +36,22 @@ function FeedHand({ hand }) {
   )
 }
 
+// The target's side of an opposed roll, then who won
+function FeedDefender({ roll }) {
+  const { defender, target, mov, character } = roll
+  return (
+    <>
+      <div style={{ marginTop: 3, fontSize: '.75rem', color: 'var(--text3)', overflowWrap: 'anywhere' }}>
+        {target} · {defender.actions} action{defender.actions === 1 ? '' : 's'}
+      </div>
+      {defender.hands.map(hand => <FeedHand key={hand.hand} hand={hand} />)}
+      <div style={{ marginTop: 3, fontWeight: 700, overflowWrap: 'anywhere', color: mov > 0 ? '#5cb85c' : mov < 0 ? '#ff6b5e' : 'var(--gold2)' }}>
+        MoV {mov > 0 ? `+${mov}` : mov} · {mov === 0 ? 'Tie' : `${mov > 0 ? character : target} wins`}
+      </div>
+    </>
+  )
+}
+
 export default function RollFeed({ campaignId, title = 'Campaign Rolls' }) {
   const { rolls, status } = useCampaignRolls(campaignId)
 
@@ -64,6 +80,7 @@ export default function RollFeed({ campaignId, title = 'Campaign Rolls' }) {
                     </>
                   ) : (
                     <>
+                      {roll.target && <span style={{ overflowWrap: 'anywhere' }}>vs {roll.target}{roll.isExtra ? ' (extra attacker)' : ''}</span>}
                       <span>{roll.actions} action{roll.actions === 1 ? '' : 's'}</span>
                       {roll.waveBonus > 0 && <span>Wave +{roll.waveBonus}</span>}
                       {roll.ferocityLevel !== null && <span>Ferocity {roll.ferocityLevel}</span>}
@@ -75,6 +92,7 @@ export default function RollFeed({ campaignId, title = 'Campaign Rolls' }) {
                 {roll.hands.map((hand, i) => (roll.kind === 'damage'
                   ? <DamageHand key={hand.hand} hand={hand} before={roll.hands[i - 1]} targetName={roll.target} compact />
                   : <FeedHand key={hand.hand} hand={hand} />))}
+                {roll.defender && <FeedDefender roll={roll} />}
               </div>
             ))}
           </div>

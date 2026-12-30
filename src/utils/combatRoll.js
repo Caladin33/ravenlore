@@ -105,3 +105,77 @@ export function rollCombat({
     hands,
   }
 }
+
+// ── OPPOSED ROLLS ─────────────────────────────────────────────────────────────
+
+const bestTotal = ({ hands }) => Math.max(...hands.map(hand => hand.total))
+
+// The attacker's best roll minus the defender's best roll: negative if the
+// defender wins. The same MoV applies to both of the attacker's hands.
+export function marginOfVictory(attacker, defender) {
+  return bestTotal(attacker) - bestTotal(defender)
+}
+
+// ── CHECKING SHARED ROLLS ─────────────────────────────────────────────────────
+// Rolls arrive over a public channel, so each is rebuilt from known fields.
+// Totals, crits and MoV are worked out again rather than trusted.
+
+const isWhole = (value, min, max) => Number.isInteger(value) && value >= min && value <= max
+const isNumber = (value) => Number.isFinite(value) && Math.abs(value) < 10000
+const cleanText = (value, max) => (typeof value === 'string' ? value.trim().slice(0, max) : '')
+
+function cleanHand(hand, actions) {
+  if (hand?.hand !== 'main' && hand?.hand !== 'offhand') return null
+  let sides
+  try { sides = dieSides(hand.combatDie) } catch { return null }
+  if (!isNumber(sides) || !isNumber(hand.expertise)) return null
+  if (hand.critOn !== null && !isNumber(hand.critOn)) return null
+  if (!Array.isArray(hand.dice) || hand.dice.length !== actions) return null
+  if (!hand.dice.every(die => isWhole(die?.value, 1, sides) && typeof die.kept === 'boolean')) return null
+
+  const dice = hand.dice.map(({ value, kept }) => ({ value, kept }))
+  if (dice.filter(die => die.kept).length !== Math.min(2, actions)) return null
+  const total = dice.reduce((sum, die) => sum + (die.kept ? die.value : 0), hand.expertise)
+  return {
+    hand: hand.hand,
+    label: cleanText(hand.label, 60) || 'Weapon',
+    combatDie: `d${sides}`,
+    dice,
+    expertise: hand.expertise,
+    total,
+    critOn: hand.critOn,
+    isCrit: hand.critOn !== null && total >= hand.critOn,
+  }
+}
+
+// One side's roll: what rollCombat() returns
+function cleanSide(side) {
+  if (!isWhole(side?.actions, 0, MAX_ACTIONS) || !isWhole(side.waveBonus, 0, 999)) return null
+  if (side.ferocityLevel !== null && !isWhole(side.ferocityLevel, 1, 999)) return null
+  if (!Array.isArray(side.hands) || side.hands.length < 1 || side.hands.length > 2) return null
+  const hands = side.hands.map(hand => cleanHand(hand, side.actions))
+  if (hands.includes(null) || (hands.length === 2 && hands[0].hand === hands[1].hand)) return null
+  return { actions: side.actions, waveBonus: side.waveBonus, ferocityLevel: side.ferocityLevel, hands }
+}
+
+// The attacker's roll, plus: id, character, target (a name, or null), isExtra (an
+// extra attacker, so the target didn't roll) and defender (the target's roll, or
+// null). Adds mov when there is a defender. Returns null if anything is wrong.
+export function cleanCombatRoll(roll) {
+  const id = cleanText(roll?.id, 64)
+  const attacker = cleanSide(roll)
+  if (!id || !attacker) return null
+  const target = cleanText(roll.target, 60) || null
+  const defender = roll.defender ? cleanSide(roll.defender) : null
+  if (roll.defender && (!defender || !target)) return null
+  return {
+    id,
+    kind: 'combat',
+    character: cleanText(roll.character, 60) || 'Unknown',
+    ...attacker,
+    target,
+    isExtra: target !== null && !defender && roll.isExtra === true,
+    defender,
+    mov: defender ? marginOfVictory(attacker, defender) : null,
+  }
+}

@@ -3,9 +3,7 @@ import { SHIELD_SLOT } from '../utils/combatRoll'
 import {
   LOCATIONS, carriedOver, chooseLocation, damageText, locationText, outcomeLines, parseDamage, rollDamage,
 } from '../utils/damageRoll'
-import { useCampaignRolls, useCampaignTargets } from '../utils/campaignRolls'
-import { blankTarget } from '../utils/targets'
-import TargetEditor from './TargetEditor'
+import { useCampaignRolls } from '../utils/campaignRolls'
 
 // ── STYLES ────────────────────────────────────────────────────────────────────
 const label = {
@@ -93,21 +91,17 @@ function missingDamage(slot) {
   catch { return true }
 }
 
-// Weapons, stance and Ferocity come from the combat roller above it.
-// hit: { mov, main, offhand } as typed, with crits filled in by the last combat roll
+// The target, weapons, stance and Ferocity come from the combat roller above it.
+// hit: { mov, main, offhand } as typed, filled in by the last combat roll
+// note: something the player should know about the MoV, or ''
 export default function DamageRoller({
-  character, stats, slots, mainIndex, offIndex, waveRank, stoneRank, ferocityLevel, levelMissing, hit, onHitChange,
+  character, stats, target, note, slots, mainIndex, offIndex, waveRank, stoneRank, ferocityLevel, levelMissing, hit, onHitChange,
 }) {
-  const { targets, status } = useCampaignTargets(character.campaignId)
   const { shareDamage } = useCampaignRolls(character.campaignId)
-  const [targetChoice, setTargetChoice] = useState('')
-  const [custom, setCustom] = useState(null)
-  const [draft, setDraft] = useState(null) // the custom target in the form
   const [rear, setRear] = useState(false)
   const [extra, setExtra] = useState('0')
   const [attack, setAttack] = useState(null) // the last damage roll, with what it was rolled against
 
-  const target = targetChoice === 'custom' ? custom : targets.find(t => t.id === targetChoice) ?? null
   const isDual = offIndex !== null && offIndex !== mainIndex && offIndex !== SHIELD_SLOT
   const attacking = [mainIndex, isDual ? offIndex : null].filter(index => index !== null).map(index => slots[index])
   const noDamage = attacking.find(missingDamage)
@@ -123,7 +117,7 @@ export default function DamageRoller({
     : noDamage ? `${stats.activeForm && noDamage.name === 'Unarmed' ? stats.activeForm : noDamage.slotLabel || noDamage.name} has no attack damage, so it can't roll damage.`
       : levelMissing ? 'Enter a Ferocity spell level of 1 or more.'
         : waiting ? 'Pick a body part to finish this attack.'
-          : !target ? 'Choose a target.'
+          : !target ? 'Choose a target above.'
             : hit.mov.trim() === '' ? 'Enter the Margin of Victory.'
               : [mov, mainCrits, offCrits, extraDamage].includes(null) ? 'Numbers outlined in red must be whole numbers in range.'
                 : ''
@@ -146,60 +140,25 @@ export default function DamageRoller({
   }
   const pick = (location) => update({ ...attack, progress: chooseLocation(attack.progress, location) })
 
-  const chooseTarget = (choice) => {
-    setTargetChoice(choice)
-    setDraft(choice === 'custom' && !custom ? blankTarget() : null)
-  }
-  const cancelDraft = () => {
-    setDraft(null)
-    if (!custom) setTargetChoice('')
-  }
-  const saveDraft = (saved) => {
-    setCustom(saved)
-    setDraft(null)
-  }
-
   return (
     <div style={{ marginTop: 16, paddingTop: 14, borderTop: '1px solid var(--border)' }}>
       <span style={{ ...label, color: 'var(--gold)', letterSpacing: '.2em', fontSize: '.65rem', marginBottom: 10 }}>Melee Damage Roll</span>
 
       <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'flex-end', marginBottom: 12 }}>
-        <label style={{ flex: '1 1 180px', minWidth: 0 }}>
-          <span style={label}>Target</span>
-          <select value={targetChoice === 'custom' || target ? targetChoice : ''} onChange={e => chooseTarget(e.target.value)} style={field}>
-            <option value="">Choose a target</option>
-            {targets.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
-            <option value="custom">{custom ? `Custom: ${custom.name}` : 'Custom…'}</option>
-          </select>
-        </label>
-        {targetChoice === 'custom' && custom && !draft && (
-          <button type="button" onClick={() => setDraft(custom)} style={smallButton}>Edit Custom</button>
-        )}
-        <label style={{ flex: '0 1 110px' }}>
+        <label style={{ flex: '1 1 84px' }}>
           <span style={label}>Attack From</span>
           <select value={rear ? 'rear' : 'front'} onChange={e => setRear(e.target.value === 'rear')} style={field}>
             <option value="front">Front</option>
             <option value="rear">Rear</option>
           </select>
         </label>
-      </div>
-      {targets.length === 0 && status !== 'none' && (
-        <div style={{ marginBottom: 12, fontSize: '.8rem', color: 'var(--text3)' }}>
-          No targets from your GM yet. They arrive while the GM has the app open, or you can use Custom.
-        </div>
-      )}
-      {draft && (
-        <div style={{ marginBottom: 12 }}>
-          <TargetEditor key={draft.id} target={draft} onSave={saveDraft} onCancel={cancelDraft} saveLabel="Use Target" />
-        </div>
-      )}
-
-      <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'flex-end', marginBottom: 12 }}>
         <NumberField name={isDual ? 'Best MoV' : 'MoV'} min="0" value={hit.mov} invalid={hit.mov.trim() !== '' && mov === null} onChange={text => onHitChange({ mov: text })} />
         <NumberField name={isDual ? 'Main Crits' : 'Crits'} min="0" value={hit.main} invalid={mainCrits === null} onChange={text => onHitChange({ main: text })} />
         {isDual && <NumberField name="Offhand Crits" min="0" value={hit.offhand} invalid={offCrits === null} onChange={text => onHitChange({ offhand: text })} />}
         <NumberField name="Extra Damage" value={extra} invalid={extraDamage === null} onChange={setExtra} />
       </div>
+
+      {note && <div style={{ marginBottom: 10, fontSize: '.85rem', color: 'var(--gold2)', overflowWrap: 'anywhere' }}>{note}</div>}
 
       <button onClick={handleRoll} disabled={problem !== ''} style={{
         width: '100%', padding: '10px 20px', borderRadius: 5, fontFamily: 'Georgia, serif', fontSize: '1rem', letterSpacing: '.08em',

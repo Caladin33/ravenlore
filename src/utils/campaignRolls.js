@@ -3,7 +3,7 @@
 // GM's browser, which sends them to players when they change or a player asks.
 import { useCallback, useEffect, useSyncExternalStore } from 'react'
 import { supabase } from '../supabase'
-import { MAX_ACTIONS, dieSides } from './combatRoll'
+import { cleanCombatRoll } from './combatRoll'
 import { cleanDamageRoll } from './damageRoll'
 import { cleanTargetList, loadTargetList, newId, saveTargetList, targetsKey } from './targets'
 
@@ -22,59 +22,9 @@ const ONE_DAY_MS = 24 * 60 * 60 * 1000
 const NO_TARGETS = { updatedAt: 0, targets: [] }
 const EMPTY = { rolls: [], status: 'none', targetList: NO_TARGETS, targetsSaved: true, targetsSent: true }
 
-// ── ROLL CHECKING ─────────────────────────────────────────────────────────────
-// Anyone on the channel can send anything, so every roll is rebuilt from known
-// fields. Totals and crits are worked out here rather than trusted.
-
-const isWhole = (value, min, max) => Number.isInteger(value) && value >= min && value <= max
-const isNumber = (value) => Number.isFinite(value) && Math.abs(value) < 10000
-const cleanText = (value, max) => (typeof value === 'string' ? value.trim().slice(0, max) : '')
-
-function cleanHand(hand, actions) {
-  if (hand?.hand !== 'main' && hand?.hand !== 'offhand') return null
-  let sides
-  try { sides = dieSides(hand.combatDie) } catch { return null }
-  if (!isNumber(sides) || !isNumber(hand.expertise)) return null
-  if (hand.critOn !== null && !isNumber(hand.critOn)) return null
-  if (!Array.isArray(hand.dice) || hand.dice.length !== actions) return null
-  if (!hand.dice.every(die => isWhole(die?.value, 1, sides) && typeof die.kept === 'boolean')) return null
-
-  const dice = hand.dice.map(({ value, kept }) => ({ value, kept }))
-  if (dice.filter(die => die.kept).length !== Math.min(2, actions)) return null
-  const total = dice.reduce((sum, die) => sum + (die.kept ? die.value : 0), hand.expertise)
-  return {
-    hand: hand.hand,
-    label: cleanText(hand.label, 60) || 'Weapon',
-    combatDie: `d${sides}`,
-    dice,
-    expertise: hand.expertise,
-    total,
-    critOn: hand.critOn,
-    isCrit: hand.critOn !== null && total >= hand.critOn,
-  }
-}
-
-function cleanRoll(roll) {
-  const id = cleanText(roll?.id, 64)
-  if (!id || !isWhole(roll.actions, 0, MAX_ACTIONS)) return null
-  if (!isWhole(roll.waveBonus, 0, 999)) return null
-  if (roll.ferocityLevel !== null && !isWhole(roll.ferocityLevel, 1, 999)) return null
-  if (!Array.isArray(roll.hands) || roll.hands.length < 1 || roll.hands.length > 2) return null
-  const hands = roll.hands.map(hand => cleanHand(hand, roll.actions))
-  if (hands.includes(null) || (hands.length === 2 && hands[0].hand === hands[1].hand)) return null
-  return {
-    id,
-    kind: 'combat',
-    character: cleanText(roll.character, 60) || 'Unknown',
-    actions: roll.actions,
-    waveBonus: roll.waveBonus,
-    ferocityLevel: roll.ferocityLevel,
-    hands,
-  }
-}
-
-// Each kind of roll has its own event and check, and all share one feed
-const CHECKS = { [ROLL_EVENT]: cleanRoll, [DAMAGE_EVENT]: cleanDamageRoll }
+// Anyone on the channel can send anything, so every roll is checked and rebuilt.
+// Each kind has its own event and check, and all share one feed.
+const CHECKS = { [ROLL_EVENT]: cleanCombatRoll, [DAMAGE_EVENT]: cleanDamageRoll }
 
 // ── ONE SHARED CHANNEL PER CAMPAIGN ───────────────────────────────────────────
 // supabase.channel() returns the existing channel for a repeated topic, even one

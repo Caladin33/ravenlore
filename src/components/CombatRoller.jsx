@@ -1,10 +1,12 @@
 import { useState } from 'react'
 import {
-  DEFAULT_ACTIONS, MAX_ACTIONS, MIN_ACTIONS, SHIELD_SLOT, effectiveExpertise, rollCombat,
+  DEFAULT_ACTIONS, MAX_ACTIONS, MIN_ACTIONS, SHIELD_SLOT, effectiveExpertise, marginOfVictory, rollCombat,
 } from '../utils/combatRoll'
-import { useCampaignRolls } from '../utils/campaignRolls'
+import { useCampaignRolls, useCampaignTargets } from '../utils/campaignRolls'
+import { npcSlots } from '../utils/targets'
 import DamageRoller from './DamageRoller'
 import RollFeed from './RollFeed'
+import TargetPicker from './TargetPicker'
 
 // ── STYLES ────────────────────────────────────────────────────────────────────
 const FEROCITY_COLOR = '#e0703a'
@@ -26,7 +28,7 @@ const checkRow = {
 
 const STANCES = { wave: 'Wave Stance', stone: 'Stone Stance' }
 // MoV is often 0 (opportunity attacks and reckless attacks), so it starts there
-const NO_HIT = { mov: '0', main: '0', offhand: '0' }
+const NO_HIT = { mov: '0', main: '0', offhand: '0', lostBy: 0 }
 
 // ── FEROCITY STORAGE (this device only, never saved to the character) ─────────
 const ferocityKey = (character) => `rl_ferocity_${character._rowId || character.name}`
@@ -84,6 +86,19 @@ function HandResult({ hand }) {
   )
 }
 
+function MovBanner({ mov, targetName }) {
+  const color = mov > 0 ? '#5cb85c' : mov < 0 ? '#ff6b5e' : 'var(--gold2)'
+  return (
+    <div style={{
+      display: 'flex', alignItems: 'baseline', justifyContent: 'center', flexWrap: 'wrap', gap: '2px 14px',
+      margin: '10px 0', padding: '8px 12px', border: `1px solid ${color}`, borderRadius: 6, color,
+    }}>
+      <span style={{ fontSize: '1.5rem', fontWeight: 700 }}>MoV {mov > 0 ? `+${mov}` : mov}</span>
+      <span style={{ overflowWrap: 'anywhere', minWidth: 0 }}>{mov > 0 ? 'You win' : mov < 0 ? `${targetName} wins` : 'Tie'}</span>
+    </div>
+  )
+}
+
 // ── ROLLER ────────────────────────────────────────────────────────────────────
 export default function CombatRoller({ character, stats }) {
   const [mainChoice, setMainChoice] = useState(null)
@@ -93,7 +108,12 @@ export default function CombatRoller({ character, stats }) {
   const [ferocity, setFerocity] = useState(() => loadFerocity(character))
   const [result, setResult] = useState(null)
   const [hit, setHit] = useState(NO_HIT) // MoV and crits for the damage roll
+  const [targetChoice, setTargetChoice] = useState({ id: '', custom: null, isExtra: false })
   const { shareRoll } = useCampaignRolls(character.campaignId)
+  const { targets, status } = useCampaignTargets(character.campaignId)
+
+  const target = targetChoice.id === 'custom' ? targetChoice.custom : targets.find(t => t.id === targetChoice.id) ?? null
+  const isExtra = target !== null && targetChoice.isExtra
 
   // Four melee slots, then the shield at SHIELD_SLOT
   const slots = [...Array.from({ length: SHIELD_SLOT }, (_, i) => stats.meleeSlots[i] || null), stats.shieldSlot]
@@ -124,16 +144,31 @@ export default function CombatRoller({ character, stats }) {
 
   const handleRoll = () => {
     const rolled = rollCombat({ slots, mainIndex, offIndex, actions, waveRank, ferocityLevel })
-    setResult(rolled)
-    // A new attack puts MoV back to 0; crits start from what was just rolled
-    const crits = rolled.hands.map(({ hand, isCrit }) => [hand, isCrit ? '1' : '0'])
-    setHit({ ...NO_HIT, ...Object.fromEntries(crits) })
-    shareRoll(character.name, rolled)
+    // The target fights back, unless someone else is already fighting it
+    const defender = target?.attack && !isExtra
+      ? rollCombat({ ...npcSlots(target), actions: target.attack.actions })
+      : null
+    const mov = defender ? marginOfVictory(rolled, defender) : null
+    const opposed = { ...rolled, target: target?.name ?? null, isExtra, defender, mov }
+    setResult(opposed)
+    // Fill in the damage roll. After a loss there is nothing to carry over.
+    if (mov < 0) setHit({ ...NO_HIT, lostBy: -mov })
+    else {
+      const crits = rolled.hands.map(({ hand, isCrit }) => [hand, isCrit ? '1' : '0'])
+      setHit({ ...NO_HIT, ...Object.fromEntries(crits), mov: String(mov ?? 0) })
+    }
+    shareRoll(character.name, opposed)
   }
 
-  // Crits and MoV belong to the weapons that were rolled
+  // Crits and MoV belong to the weapons and target that were rolled
   const chooseMain = (index) => { setMainChoice(index); setHit(NO_HIT) }
   const chooseOff = (index) => { setOffChoice(index); setHit(NO_HIT) }
+
+  const chooseTarget = (choice) => { setTargetChoice(choice); setHit(NO_HIT) }
+
+  const damageNote = hit.lostBy > 0 ? `You lost by ${hit.lostBy}. Only roll damage for an opportunity or reckless attack.`
+    : isExtra ? 'Extra attacker: type in your MoV.'
+      : target && !target.attack ? `${target.name} has no attack stats, so it won't roll. Type in your MoV.` : ''
 
   const optionText = ({ slot, index }) => {
     const name = slot.slotLabel || slot.name
@@ -205,6 +240,8 @@ export default function CombatRoller({ character, stats }) {
         </label>
       </div>
 
+      <TargetPicker targets={targets} status={status} choice={targetChoice} target={target} onChange={chooseTarget} />
+
       <button onClick={handleRoll} disabled={!canRoll} style={{
         width: '100%', padding: '10px 20px', borderRadius: 5, fontFamily: 'Georgia, serif', fontSize: '1rem', letterSpacing: '.08em',
         background: canRoll ? 'rgba(201,168,76,.15)' : 'var(--bg2)',
@@ -226,10 +263,21 @@ export default function CombatRoller({ character, stats }) {
           <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
             {result.hands.map(hand => <HandResult key={hand.hand} hand={hand} />)}
           </div>
+          {result.defender && (
+            <>
+              <MovBanner mov={result.mov} targetName={result.target} />
+              <div style={{ marginBottom: 8, fontSize: '.85rem', color: 'var(--text2)', overflowWrap: 'anywhere' }}>
+                {result.target} · Actions spent: {result.defender.actions}
+              </div>
+              <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+                {result.defender.hands.map(hand => <HandResult key={hand.hand} hand={hand} />)}
+              </div>
+            </>
+          )}
         </div>
       )}
 
-      <DamageRoller character={character} stats={stats} slots={slots} mainIndex={mainIndex} offIndex={offIndex}
+      <DamageRoller character={character} stats={stats} target={target} note={damageNote} slots={slots} mainIndex={mainIndex} offIndex={offIndex}
         waveRank={waveRank} stoneRank={stoneRank} ferocityLevel={ferocityLevel} levelMissing={levelMissing}
         hit={hit} onHitChange={change => setHit({ ...hit, ...change })} />
 
