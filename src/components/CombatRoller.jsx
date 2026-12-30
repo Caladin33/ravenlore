@@ -51,7 +51,7 @@ function parseLevel(text) {
 }
 
 // ── RESULT ────────────────────────────────────────────────────────────────────
-function HandResult({ hand }) {
+export function HandResult({ hand }) {
   return (
     <div style={{
       flex: '1 1 220px', background: 'var(--bg2)', borderRadius: 6, padding: '10px 12px',
@@ -86,7 +86,7 @@ function HandResult({ hand }) {
   )
 }
 
-function MovBanner({ mov, targetName }) {
+export function MovBanner({ mov, winner }) {
   const color = mov > 0 ? '#5cb85c' : mov < 0 ? '#ff6b5e' : 'var(--gold2)'
   return (
     <div style={{
@@ -94,7 +94,7 @@ function MovBanner({ mov, targetName }) {
       margin: '10px 0', padding: '8px 12px', border: `1px solid ${color}`, borderRadius: 6, color,
     }}>
       <span style={{ fontSize: '1.5rem', fontWeight: 700 }}>MoV {mov > 0 ? `+${mov}` : mov}</span>
-      <span style={{ overflowWrap: 'anywhere', minWidth: 0 }}>{mov > 0 ? 'You win' : mov < 0 ? `${targetName} wins` : 'Tie'}</span>
+      <span style={{ overflowWrap: 'anywhere', minWidth: 0 }}>{mov === 0 ? 'Tie' : winner}</span>
     </div>
   )
 }
@@ -149,7 +149,9 @@ export default function CombatRoller({ character, stats }) {
       ? rollCombat({ ...npcSlots(target), actions: target.attack.actions })
       : null
     const mov = defender ? marginOfVictory(rolled, defender) : null
-    const opposed = { ...rolled, target: target?.name ?? null, isExtra, defender, mov }
+    const opposed = {
+      ...rolled, attackerId: character._rowId, targetId: target?.id, target: target?.name ?? null, isExtra, defender, mov,
+    }
     setResult(opposed)
     // Fill in the damage roll. After a loss there is nothing to carry over.
     if (mov < 0) setHit({ ...NO_HIT, lostBy: -mov })
@@ -265,7 +267,7 @@ export default function CombatRoller({ character, stats }) {
           </div>
           {result.defender && (
             <>
-              <MovBanner mov={result.mov} targetName={result.target} />
+              <MovBanner mov={result.mov} winner={result.mov > 0 ? 'You win' : `${result.target} wins`} />
               <div style={{ marginBottom: 8, fontSize: '.85rem', color: 'var(--text2)', overflowWrap: 'anywhere' }}>
                 {result.target} · Actions spent: {result.defender.actions}
               </div>

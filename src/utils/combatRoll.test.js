@@ -202,3 +202,10 @@ test('sharing check: rejects bad rolls from either side', () => {
   assert.equal(cleanCombatRoll(shared({ id: '' })), null)
   assert.equal(cleanCombatRoll(null), null)
 })
+
+test('sharing check: ids are kept, and missing for older versions', () => {
+  const ids = (changes) => { const clean = cleanCombatRoll(shared(changes)); return [clean.attackerId, clean.targetId] }
+  assert.deepEqual(ids({ target: 'Goblin', attackerId: 'a1', targetId: 'g1' }), ['a1', 'g1'])
+  assert.deepEqual(ids({ target: 'Goblin' }), [null, null])
+  assert.deepEqual(ids({ attackerId: 7, targetId: 'g1' }), [null, null])
+})

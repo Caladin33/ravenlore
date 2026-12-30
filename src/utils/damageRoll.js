@@ -175,8 +175,8 @@ export function resolveDamage({ damage, place, bypass = 0, breaches = 0, target 
   if (result.effectiveAR >= left) return finish('noDamage')
 
   // Past the armor, so it is breached even if nothing gets any further
-  result.breachesCaused = breaches
-  remaining.breaches[location] += breaches
+  result.breachesCaused = target.immuneToBreaches?.includes(location) ? 0 : breaches
+  remaining.breaches[location] += result.breachesCaused
 
   left = Math.max(0, left - result.effectiveAR - target.naturalAR)
   if (left > 0 && target.tempHP > 0) {

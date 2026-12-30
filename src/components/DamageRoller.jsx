@@ -93,13 +93,16 @@ function missingDamage(slot) {
 
 // The target, weapons, stance and Ferocity come from the combat roller above it.
 // hit: { mov, main, offhand } as typed, filled in by the last combat roll
+// prepareTarget: optional. Runs when Roll Damage is pressed and returns the target to
+//   use, or null to stop. For targets that must be loaded again first.
 // note: something the player should know about the MoV, or ''
 export default function DamageRoller({
-  character, stats, target, note, slots, mainIndex, offIndex, waveRank, stoneRank, ferocityLevel, levelMissing, hit, onHitChange,
+  character, stats, target, prepareTarget, note, slots, mainIndex, offIndex, waveRank, stoneRank, ferocityLevel, levelMissing, hit, onHitChange,
 }) {
   const { shareDamage } = useCampaignRolls(character.campaignId)
   const [rear, setRear] = useState(false)
   const [extra, setExtra] = useState('0')
+  const [isPreparing, setIsPreparing] = useState(false)
   const [attack, setAttack] = useState(null) // the last damage roll, with what it was rolled against
 
   const isDual = offIndex !== null && offIndex !== mainIndex && offIndex !== SHIELD_SLOT
@@ -128,15 +131,22 @@ export default function DamageRoller({
       shareDamage(character.name, { target: next.targetName, mov: next.mov, rear: next.rear, hands: next.progress.results })
     }
   }
-  const handleRoll = () => {
+  const handleRoll = async () => {
+    let against = target
+    if (prepareTarget) {
+      setIsPreparing(true)
+      try { against = await prepareTarget() }
+      finally { setIsPreparing(false) }
+      if (!against) return
+    }
     const progress = rollDamage({
-      slots, mainIndex, offIndex, target, mov, mainCrits, offCrits, rear, waveRank, stoneRank, extraDamage, ferocityLevel,
+      slots, mainIndex, offIndex, target: against, mov, mainCrits, offCrits, rear, waveRank, stoneRank, extraDamage, ferocityLevel,
       hasBackstab: (parseInt(character.martialSkills?.Backstab?.rank) || 0) > 0,
       damageBonus: stats.damageBonus,
       hasCommittedStrikes: stats.committedStrikesRank > 0,
       hasForm: Boolean(stats.activeForm),
     })
-    update({ progress, targetName: target.name, mov, rear })
+    update({ progress, targetName: against.name, mov, rear })
   }
   const pick = (location) => update({ ...attack, progress: chooseLocation(attack.progress, location) })
 
@@ -160,13 +170,13 @@ export default function DamageRoller({
 
       {note && <div style={{ marginBottom: 10, fontSize: '.85rem', color: 'var(--gold2)', overflowWrap: 'anywhere' }}>{note}</div>}
 
-      <button onClick={handleRoll} disabled={problem !== ''} style={{
+      <button onClick={handleRoll} disabled={problem !== '' || isPreparing} style={{
         width: '100%', padding: '10px 20px', borderRadius: 5, fontFamily: 'Georgia, serif', fontSize: '1rem', letterSpacing: '.08em',
         background: problem ? 'var(--bg2)' : 'rgba(201,168,76,.15)',
         border: `1px solid ${problem ? 'var(--border)' : 'var(--gold)'}`,
         color: problem ? 'var(--text3)' : 'var(--gold2)',
         cursor: problem ? 'not-allowed' : 'pointer',
-      }}>Roll Damage</button>
+      }}>{isPreparing ? 'Rolling…' : 'Roll Damage'}</button>
       {problem && <div style={problem.startsWith('Numbers') || noDamage ? problemText : { ...problemText, color: 'var(--text3)' }}>{problem}</div>}
 
       {attack && (

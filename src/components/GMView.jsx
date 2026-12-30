@@ -450,6 +450,13 @@ export default function GMView({ userId, isSuperuser, onBack, onOpenAsGM, onOpen
 
   useEffect(() => { load() }, [])
 
+  // The newest copy of one campaign's characters, for NPC attacks. Leaves this page as it is.
+  const loadLatest = async (campaignId) => {
+    if (!isSuperuser) return (await loadCampaignCharacters(userId)).charactersByCampaign[campaignId] || []
+    const { myCampaigns: mine } = await loadAllCampaignCharacters(userId)
+    return mine.find(({ campaign }) => campaign.id === campaignId)?.characters || []
+  }
+
   const handleUpdate = async (char) => {
     const ownerId = char._ownerId
     if (char.__resolvePending) {
@@ -497,10 +504,11 @@ export default function GMView({ userId, isSuperuser, onBack, onOpenAsGM, onOpen
             </button>
           </div>
         </div>
-        {myCampaigns.map(({ campaign }) => (
+        {myCampaigns.map(({ campaign, characters }) => (
           <div key={campaign.id} style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
             <RollFeed campaignId={campaign.id} title={`${campaign.name} Rolls`} />
-            <TargetManager campaignId={campaign.id} title={`${campaign.name} Targets`} />
+            <TargetManager campaignId={campaign.id} title={`${campaign.name} Targets`}
+              characters={characters} loadCharacters={() => loadLatest(campaign.id)} />
           </div>
         ))}
         <BucketSection
@@ -575,7 +583,10 @@ export default function GMView({ userId, isSuperuser, onBack, onOpenAsGM, onOpen
       )}
 
       {activeCampaign && <RollFeed campaignId={activeCampaign} />}
-      {activeCampaign && <TargetManager key={activeCampaign} campaignId={activeCampaign} />}
+      {activeCampaign && (
+        <TargetManager key={activeCampaign} campaignId={activeCampaign}
+          characters={charactersByCampaign[activeCampaign] || []} loadCharacters={() => loadLatest(activeCampaign)} />
+      )}
 
       {/* Character list */}
       {campaigns.length === 0 ? (

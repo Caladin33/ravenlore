@@ -158,7 +158,8 @@ function cleanSide(side) {
   return { actions: side.actions, waveBonus: side.waveBonus, ferocityLevel: side.ferocityLevel, hands }
 }
 
-// The attacker's roll, plus: id, character, target (a name, or null), isExtra (an
+// The attacker's roll, plus: id, character, attackerId, target (a name, or null),
+// targetId (the ids are a character's or an NPC's, or null), isExtra (an
 // extra attacker, so the target didn't roll) and defender (the target's roll, or
 // null). Adds mov when there is a defender. Returns null if anything is wrong.
 export function cleanCombatRoll(roll) {
@@ -172,8 +173,10 @@ export function cleanCombatRoll(roll) {
     id,
     kind: 'combat',
     character: cleanText(roll.character, 60) || 'Unknown',
+    attackerId: cleanText(roll.attackerId, 64) || null,
     ...attacker,
     target,
+    targetId: target === null ? null : cleanText(roll.targetId, 64) || null,
     isExtra: target !== null && !defender && roll.isExtra === true,
     defender,
     mov: defender ? marginOfVictory(attacker, defender) : null,

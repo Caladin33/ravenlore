@@ -1,7 +1,8 @@
 import { useState } from 'react'
-import { useCampaignTargets } from '../utils/campaignRolls'
+import { useCampaignRolls, useCampaignTargets } from '../utils/campaignRolls'
 import { MAX_TARGETS, blankTarget, copyTarget } from '../utils/targets'
 import ConfirmModal from './ConfirmModal'
+import NpcAttack from './NpcAttack'
 import TargetEditor from './TargetEditor'
 
 const box = {
@@ -44,9 +45,22 @@ function attackSummary({ attack }) {
   ].join(' · ')
 }
 
+// The last fight someone started with this NPC, if the NPC won it, ready for its damage roll
+function lastWin(npc, rolls, opponents) {
+  const roll = rolls.find(r => r.kind === 'combat' && r.defender && r.targetId === npc.id)
+  const opponent = roll && opponents.find(o => o.id === roll.attackerId)
+  if (!opponent || roll.mov >= 0) return null
+  const crits = (name) => (roll.defender.hands.some(h => h.hand === name && h.isCrit) ? '1' : '0')
+  return { rollId: roll.id, opponentId: opponent.id, name: opponent.name, mov: -roll.mov, main: crits('main'), offhand: crits('offhand') }
+}
+
 // The GM's targets for one campaign
-export default function TargetManager({ campaignId, title = 'Targets' }) {
+// characters: the campaign's characters; loadCharacters: gets them again from the database
+export default function TargetManager({ campaignId, title = 'Targets', characters, loadCharacters }) {
   const { targets, status, isSaved, isSent, setTargets } = useCampaignTargets(campaignId)
+  const { rolls } = useCampaignRolls(campaignId)
+  const [attacking, setAttacking] = useState(null) // the open attack panel: { id, mode, win }
+  const [usedWins, setUsedWins] = useState([]) // roll ids already sent to the Damage button
   const [editing, setEditing] = useState(null) // the target in the form
   const [deleting, setDeleting] = useState(null)
 
@@ -67,6 +81,14 @@ export default function TargetManager({ campaignId, title = 'Targets' }) {
     setTargets(targets.filter(t => t.id !== deleting.id))
     if (editing?.id === deleting.id) setEditing(null)
     setDeleting(null)
+  }
+
+  const opponents = [...targets, ...characters.map(c => ({ id: c._rowId, name: c.name }))]
+  // Switching between Combat and Damage keeps what is already filled in, except for a new win
+  const openAttack = (target, mode, win = null) => {
+    if (win) setUsedWins([...usedWins, win.rollId])
+    const isOpen = attacking?.id === target.id
+    setAttacking({ id: target.id, mode, win: win ?? (isOpen ? attacking.win : null) })
   }
 
   const form = editing && (
@@ -91,7 +113,10 @@ export default function TargetManager({ campaignId, title = 'Targets' }) {
       {targets.length === 0 && !editing && (
         <div style={{ color: 'var(--text3)' }}>No targets yet. Add one for players to attack.</div>
       )}
-      {targets.map(target => (
+      {targets.map(target => {
+        const latest = target.attack && lastWin(target, rolls, opponents)
+        const win = latest && !usedWins.includes(latest.rollId) ? latest : null
+        return (
         <div key={target.id} style={{ borderTop: '1px solid var(--border)', padding: '8px 0' }}>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px 12px', alignItems: 'center' }}>
             <div style={{ flex: '1 1 200px', minWidth: 0 }}>
@@ -99,7 +124,17 @@ export default function TargetManager({ campaignId, title = 'Targets' }) {
               <div style={{ color: 'var(--text3)', fontSize: '.78rem' }}>{summary(target)}</div>
               <div style={{ color: 'var(--text3)', fontSize: '.78rem', overflowWrap: 'anywhere' }}>{attackSummary(target)}</div>
             </div>
-            <div style={{ display: 'flex', gap: 6 }}>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+              {target.attack && (
+                <>
+                  <button onClick={() => openAttack(target, 'combat')} aria-label={`Combat for ${target.name}`}
+                    style={{ ...smallButton, color: 'var(--gold2)' }}>Combat</button>
+                  <button onClick={() => openAttack(target, 'damage', win)} aria-label={`Damage for ${target.name}`}
+                    style={{ ...smallButton, color: 'var(--gold2)', overflowWrap: 'anywhere', ...(win ? { border: '1px solid var(--gold)', background: 'rgba(201,168,76,.15)' } : {}) }}>
+                    {win ? `Damage: ${win.name}, MoV ${win.mov}` : 'Damage'}
+                  </button>
+                </>
+              )}
               <button onClick={() => setEditing(target)} aria-label={`Edit ${target.name}`} style={smallButton}>Edit</button>
               <button onClick={() => copy(target)} disabled={isFull} aria-label={`Copy ${target.name}`}
                 style={{ ...smallButton, ...(isFull ? { cursor: 'not-allowed', opacity: .5 } : {}) }}>Copy</button>
@@ -108,8 +143,13 @@ export default function TargetManager({ campaignId, title = 'Targets' }) {
             </div>
           </div>
           {editing?.id === target.id && <div style={{ marginTop: 8 }}>{form}</div>}
+          {attacking?.id === target.id && target.attack && (
+            <NpcAttack key={attacking.win?.rollId ?? ''} npc={target} mode={attacking.mode} win={attacking.win} campaignId={campaignId}
+              targets={targets} characters={characters} loadCharacters={loadCharacters} onClose={() => setAttacking(null)} />
+          )}
         </div>
-      ))}
+        )
+      })}
 
       {deleting && (
         <ConfirmModal message={`Delete ${deleting.name} from your targets?`} confirmLabel="Delete" dangerous
