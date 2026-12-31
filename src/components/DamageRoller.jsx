@@ -1,8 +1,7 @@
 import { useState } from 'react'
 import { SHIELD_SLOT } from '../utils/combatRoll'
-import {
-  LOCATIONS, carriedOver, chooseLocation, damageText, locationText, outcomeLines, parseDamage, rollDamage,
-} from '../utils/damageRoll'
+import { LOCATIONS, carriedOver, damageText, locationText, outcomeLines, parseDamage } from '../utils/damageRoll'
+import { pickD20, pickPart, replayDamage, targetingChoices } from '../utils/gmAdjust'
 import { useCampaignRolls } from '../utils/campaignRolls'
 
 // ── STYLES ────────────────────────────────────────────────────────────────────
@@ -68,6 +67,18 @@ export function DamageHand({ hand, before, targetName, compact = false }) {
   )
 }
 
+// A roll only the GM can see until it is shared. children: ways to change it
+export function HeldBox({ canShare = true, onShare, children }) {
+  return (
+    <div style={{ marginTop: 10, padding: '10px 12px', border: '1px dashed var(--gold)', borderRadius: 6 }}>
+      <div role="status" style={{ marginBottom: 8, color: 'var(--gold2)', fontSize: '.9rem' }}>Not shared yet. Only you can see this.</div>
+      <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 10 }}>{children}</div>
+      <button type="button" onClick={onShare} disabled={!canShare}
+        style={{ ...smallButton, border: '1px solid var(--gold)', ...(canShare ? {} : { cursor: 'not-allowed', opacity: .5 }) }}>Share With Players</button>
+    </div>
+  )
+}
+
 // ── ROLLER ────────────────────────────────────────────────────────────────────
 
 // Boxes hold text while typing. Returns null if it isn't a whole number in range.
@@ -96,15 +107,16 @@ function missingDamage(slot) {
 // prepareTarget: optional. Runs when Roll Damage is pressed and returns the target to
 //   use, or null to stop. For targets that must be loaded again first.
 // onFinished: optional. Gets each finished roll: { target, characterId, mov, rear, hands }
+// checkFirst: optional, for the GM. Finished rolls wait for Share, and the GM can choose where they land.
 // note: something the player should know about the MoV, or ''
 export default function DamageRoller({
-  character, stats, target, prepareTarget, onFinished, note, slots, mainIndex, offIndex, waveRank, stoneRank, ferocityLevel, levelMissing, hit, onHitChange,
+  character, stats, target, prepareTarget, onFinished, checkFirst = false, note, slots, mainIndex, offIndex, waveRank, stoneRank, ferocityLevel, levelMissing, hit, onHitChange,
 }) {
   const { shareDamage } = useCampaignRolls(character.campaignId)
   const [rear, setRear] = useState(false)
   const [extra, setExtra] = useState('0')
   const [isPreparing, setIsPreparing] = useState(false)
-  const [attack, setAttack] = useState(null) // the last damage roll, with what it was rolled against
+  const [attack, setAttack] = useState(null) // the last damage roll: what replayDamage() takes and returns, and who it was against
 
   const isDual = offIndex !== null && offIndex !== mainIndex && offIndex !== SHIELD_SLOT
   const attacking = [mainIndex, isDual ? offIndex : null].filter(index => index !== null).map(index => slots[index])
@@ -126,13 +138,15 @@ export default function DamageRoller({
               : [mov, mainCrits, offCrits, extraDamage].includes(null) ? 'Numbers outlined in red must be whole numbers in range.'
                 : ''
 
+  // next: the last roll with changes to setup, rolled or isHeld (waiting for the GM to share it)
   const update = (next) => {
-    setAttack(next)
-    if (!next.progress.waiting) {
-      const result = { target: next.targetName, mov: next.mov, rear: next.rear, hands: next.progress.results }
-      shareDamage(character.name, result)
-      onFinished?.({ ...result, characterId: next.characterId })
-    }
+    const { setup, isHeld } = next
+    const replayed = replayDamage(setup, next.rolled)
+    setAttack({ ...next, ...replayed })
+    if (replayed.progress.waiting || isHeld) return
+    const result = { target: setup.target.name, mov: setup.mov, rear: setup.rear, hands: replayed.progress.results }
+    shareDamage(character.name, result)
+    onFinished?.({ ...result, characterId: setup.target.characterId ?? null })
   }
   const handleRoll = async () => {
     let against = target
@@ -142,16 +156,16 @@ export default function DamageRoller({
       finally { setIsPreparing(false) }
       if (!against) return
     }
-    const progress = rollDamage({
+    const setup = {
       slots, mainIndex, offIndex, target: against, mov, mainCrits, offCrits, rear, waveRank, stoneRank, extraDamage, ferocityLevel,
       hasBackstab: (parseInt(character.martialSkills?.Backstab?.rank) || 0) > 0,
       damageBonus: stats.damageBonus,
       hasCommittedStrikes: stats.committedStrikesRank > 0,
       hasForm: Boolean(stats.activeForm),
-    })
-    update({ progress, targetName: against.name, characterId: against.characterId ?? null, mov, rear })
+    }
+    update({ setup, rolled: {}, isHeld: checkFirst })
   }
-  const pick = (location) => update({ ...attack, progress: chooseLocation(attack.progress, location) })
+  const pick = (location) => update({ ...attack, rolled: pickPart(attack.rolled, waiting.hand, location) })
 
   return (
     <div style={{ marginTop: 16, paddingTop: 14, borderTop: '1px solid var(--border)' }}>
@@ -185,13 +199,13 @@ export default function DamageRoller({
       {attack && (
         <div aria-live="polite" style={{ marginTop: 14 }}>
           <div style={{ marginBottom: 8, fontSize: '.85rem', color: 'var(--text2)', overflowWrap: 'anywhere' }}>
-            Against {attack.targetName}{attack.rear ? ', from the rear' : ''} · MoV {attack.mov}
+            Against {attack.setup.target.name}{attack.setup.rear ? ', from the rear' : ''} · MoV {attack.setup.mov}
           </div>
           <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
             {attack.progress.results.map((hand, i) => (
-              <DamageHand key={hand.hand} hand={hand} before={attack.progress.results[i - 1]} targetName={attack.targetName} />
+              <DamageHand key={hand.hand} hand={hand} before={attack.progress.results[i - 1]} targetName={attack.setup.target.name} />
             ))}
-            {waiting && <DamageHand hand={waiting} before={attack.progress.results[0]} targetName={attack.targetName} />}
+            {waiting && <DamageHand hand={waiting} before={attack.progress.results[0]} targetName={attack.setup.target.name} />}
           </div>
           {waiting && (
             <div style={{ marginTop: 10, padding: '10px 12px', border: '1px solid var(--gold)', borderRadius: 6 }}>
@@ -204,6 +218,23 @@ export default function DamageRoller({
                 ))}
               </div>
             </div>
+          )}
+          {attack.isHeld && (
+            <HeldBox canShare={!waiting} onShare={() => update({ ...attack, isHeld: false })}>
+              {[...attack.progress.results, waiting].filter(Boolean).map(({ hand, label: weapon, d20 }) => (
+                <label key={hand} style={{ flex: '1 1 200px', minWidth: 0 }}>
+                  <span style={label}>{weapon}: targeting d20</span>
+                  <select value={d20} style={field}
+                    onChange={e => update({ ...attack, rolled: pickD20(attack.rolled, hand, Number(e.target.value)) })}>
+                    {targetingChoices(attack.setup, attack.rolled, hand).map(choice => (
+                      <option key={choice.d20} value={choice.d20}>
+                        {choice.d20}: {choice.text}{choice.d20 === attack.rolled[hand].first ? ' (rolled)' : ''}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              ))}
+            </HeldBox>
           )}
         </div>
       )}

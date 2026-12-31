@@ -3,8 +3,8 @@ import {
   DEFAULT_ACTIONS, MAX_ACTIONS, MIN_ACTIONS, SHIELD_SLOT, effectiveExpertise, loadFerocity, marginOfVictory, rollCombat,
   storeFerocity,
 } from '../utils/combatRoll'
-import { useCampaignRolls, useCampaignTargets } from '../utils/campaignRolls'
-import { npcSlots } from '../utils/targets'
+import { useCampaignRolls, useCampaignTargets, useNpcRoll } from '../utils/campaignRolls'
+import { rollNpcDefense } from '../utils/gmAdjust'
 import DamageRoller from './DamageRoller'
 import RollFeed from './RollFeed'
 import TargetPicker from './TargetPicker'
@@ -96,6 +96,8 @@ export default function CombatRoller({ character, stats }) {
   const [ferocity, setFerocity] = useState(() => loadFerocity(character))
   const [result, setResult] = useState(null)
   const [hit, setHit] = useState(NO_HIT) // MoV and crits for the damage roll
+  const [isRolling, setIsRolling] = useState(false) // waiting for the target's roll
+  const askNpcRoll = useNpcRoll(character.campaignId)
   const [targetChoice, setTargetChoice] = useState({ id: '', custom: null, isExtra: false })
   const { shareRoll } = useCampaignRolls(character.campaignId)
   const { targets, status } = useCampaignTargets(character.campaignId)
@@ -122,7 +124,7 @@ export default function CombatRoller({ character, stats }) {
   const level = parseLevel(ferocity.level)
   const ferocityLevel = ferocity.active ? level : null
   const levelMissing = ferocity.active && level === null
-  const canRoll = mainIndex !== null && !levelMissing
+  const canRoll = mainIndex !== null && !levelMissing && !isRolling
 
   const updateFerocity = (change) => {
     const next = { ...ferocity, ...change }
@@ -130,12 +132,21 @@ export default function CombatRoller({ character, stats }) {
     storeFerocity(character, next)
   }
 
-  const handleRoll = () => {
+  const handleRoll = async () => {
     const rolled = rollCombat({ slots, mainIndex, offIndex, actions, waveRank, ferocityLevel })
-    // The target fights back, unless someone else is already fighting it
-    const defender = target?.attack && !isExtra
-      ? rollCombat({ ...npcSlots(target), actions: target.attack.actions })
-      : null
+    // The target fights back, unless someone else is already fighting it.
+    // The GM's app rolls for it. If the GM isn't there, this one does.
+    let defender = null
+    if (target?.attack && !isExtra) {
+      setResult(null)
+      setIsRolling(true)
+      try {
+        defender = (targets.includes(target) && await askNpcRoll(target.id, rolled))
+          || rollNpcDefense({ npc: target, attacker: rolled })
+      } finally {
+        setIsRolling(false)
+      }
+    }
     const mov = defender ? marginOfVictory(rolled, defender) : null
     const opposed = {
       ...rolled, attackerId: character._rowId, targetId: target?.id, target: target?.name ?? null, isExtra, defender, mov,
@@ -179,6 +190,7 @@ export default function CombatRoller({ character, stats }) {
         )}
       </div>
 
+      <fieldset disabled={isRolling} style={{ border: 0, margin: 0, padding: 0, minWidth: 0 }}>
       <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', marginBottom: 12 }}>
         <label style={{ flex: '1 1 160px' }}>
           <span style={label}>Main Hand</span>
@@ -231,6 +243,7 @@ export default function CombatRoller({ character, stats }) {
       </div>
 
       <TargetPicker targets={targets} status={status} choice={targetChoice} target={target} onChange={chooseTarget} />
+      </fieldset>
 
       <button onClick={handleRoll} disabled={!canRoll} style={{
         width: '100%', padding: '10px 20px', borderRadius: 5, fontFamily: 'Georgia, serif', fontSize: '1rem', letterSpacing: '.08em',
@@ -238,7 +251,7 @@ export default function CombatRoller({ character, stats }) {
         border: `1px solid ${canRoll ? 'var(--gold)' : 'var(--border)'}`,
         color: canRoll ? 'var(--gold2)' : 'var(--text3)',
         cursor: canRoll ? 'pointer' : 'not-allowed',
-      }}>Roll Combat</button>
+      }}>{isRolling ? 'Rolling…' : 'Roll Combat'}</button>
       {levelMissing && (
         <div style={{ marginTop: 6, fontSize: '.8rem', color: '#c94a4a' }}>Enter a Ferocity spell level of 1 or more.</div>
       )}

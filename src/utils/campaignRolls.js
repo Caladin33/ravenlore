@@ -6,6 +6,7 @@ import { supabase } from '../supabase'
 import { cleanDefendAnswer, cleanDefendAsk, cleanHit } from './characterTarget'
 import { cleanCombatRoll } from './combatRoll'
 import { cleanDamageRoll } from './damageRoll'
+import { cleanNpcAnswer, cleanNpcAsk, loadNpcLimits, rollNpcDefense } from './gmAdjust'
 import { cleanTargetList, loadTargetList, newId, saveTargetList, targetsKey } from './targets'
 
 const ROLL_EVENT = 'combat-roll'
@@ -24,6 +25,9 @@ const HIT_EVENT = 'hit'
 const HIT_SEEN_EVENT = 'hit-seen'
 const HIT_DONE_EVENT = 'hit-done'
 const HIT_CANCEL_EVENT = 'hit-cancel'
+// A player attacks an NPC: their app asks the GM's app for the NPC's roll
+const ASK_NPC_EVENT = 'npc-ask'
+const NPC_ROLL_EVENT = 'npc-roll'
 const MAX_ROLLS = 50
 // No reply in this time means the player doesn't have the character open
 const SEEN_TIMEOUT_MS = 3000
@@ -59,6 +63,7 @@ function getStore(campaignId) {
       // ignores lists sent by anyone else
       ownsTargets: saved !== null,
       pendingAsk: null, // the GM's open request: { id, timer, finish }
+      npcAsks: new Map(), // the player's open requests for an NPC's roll: id -> finish(defender)
       hitChecks: new Map(), // the GM's open checks: hit id -> finish(isOnline)
       handledHits: new Map(), // the player's finished hits: hit id -> outcome
       listeners: new Set(),
@@ -192,6 +197,43 @@ function closeAsk(store, id) {
   if (store.snapshot.asks.some(a => a.id === id)) update(store, { asks: store.snapshot.asks.filter(a => a.id !== id) })
 }
 
+// ── ASKING THE GM'S APP FOR AN NPC'S ROLL ─────────────────────────────────────
+
+// Player: resolves to the NPC's roll, or null if the GM's app didn't answer
+function askNpcRoll(store, npcId, attacker) {
+  const ask = cleanNpcAsk({ id: newId(), npcId, attacker })
+  if (!ask) return Promise.resolve(null)
+  if (store.ownsTargets) return Promise.resolve(rollForNpc(store, ask)) // this is the GM's browser
+  return new Promise(resolve => {
+    const finish = (defender) => {
+      if (!store.npcAsks.delete(ask.id)) return
+      clearTimeout(timer)
+      resolve(defender)
+    }
+    const timer = setTimeout(() => finish(null), SEEN_TIMEOUT_MS)
+    store.npcAsks.set(ask.id, finish)
+    send(store, ASK_NPC_EVENT, ask).then(isSent => { if (!isSent) finish(null) })
+  })
+}
+
+function rollForNpc(store, { npcId, attacker }) {
+  const npc = store.snapshot.targetList.targets.find(t => t.id === npcId)
+  if (!npc?.attack) return null
+  return rollNpcDefense({ npc, attacker, limit: loadNpcLimits(store.campaignId)[npcId] ?? null })
+}
+
+// GM: always answers the same way, whether or not the NPC has a limit
+function receiveNpcAsk(store, payload) {
+  const ask = store.ownsTargets && cleanNpcAsk(payload)
+  const answer = ask && cleanNpcAnswer({ id: ask.id, defender: rollForNpc(store, ask) })
+  if (answer) send(store, NPC_ROLL_EVENT, answer)
+}
+
+function receiveNpcRoll(store, payload) {
+  const answer = cleanNpcAnswer(payload)
+  if (answer) store.npcAsks.get(answer.id)?.(answer.defender)
+}
+
 // ── APPLYING NPC DAMAGE ───────────────────────────────────────────────────────
 // Whoever has the character open must save the damage. The app saves whole characters,
 // so if the GM saved it, the player's next change would undo it.
@@ -298,6 +340,8 @@ function openChannel(store) {
     .on('broadcast', { event: HIT_SEEN_EVENT }, ({ payload }) => store.hitChecks.get(payload?.id)?.('player'))
     .on('broadcast', { event: HIT_DONE_EVENT }, ({ payload }) => receiveHitDone(store, payload))
     .on('broadcast', { event: HIT_CANCEL_EVENT }, ({ payload }) => closeHit(store, payload?.id))
+    .on('broadcast', { event: ASK_NPC_EVENT }, ({ payload }) => receiveNpcAsk(store, payload))
+    .on('broadcast', { event: NPC_ROLL_EVENT }, ({ payload }) => receiveNpcRoll(store, payload))
     .subscribe((status) => {
       if (store.channel !== channel) return
       const isLive = status === 'SUBSCRIBED'
@@ -392,6 +436,11 @@ export function useCampaignTargets(campaignId) {
   }, [campaignId])
 
   return { targets: targetList.targets, status, isSaved: targetsSaved, isSent: targetsSent, setTargets: set }
+}
+
+// Player's side. Resolves to an NPC's roll made by the GM's app, or null if it didn't answer.
+export function useNpcRoll(campaignId) {
+  return useCallback((npcId, attacker) => askNpcRoll(getStore(campaignId), npcId, attacker), [campaignId])
 }
 
 // GM's side. isSeen: the player has the prompt on screen.

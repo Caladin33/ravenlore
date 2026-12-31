@@ -4,9 +4,10 @@ import { calculate } from '../utils/calculator'
 import { useAskToDefend, useCampaignRolls, useSentHits } from '../utils/campaignRolls'
 import { DEFAULT_DEFENSE, changesSheet, characterTarget, hitSummary, resolveDefense } from '../utils/characterTarget'
 import { MAX_ACTIONS, MIN_ACTIONS, marginOfVictory, rollCombat } from '../utils/combatRoll'
+import { limitMargin, loadCheckFirst, lowerRoll, lowerTotals, storeCheckFirst } from '../utils/gmAdjust'
 import { TARGET_FIELDS, npcSlots } from '../utils/targets'
 import { HandResult, MovBanner } from './CombatRoller'
-import DamageRoller from './DamageRoller'
+import DamageRoller, { HeldBox } from './DamageRoller'
 import DefenseForm from './DefenseForm'
 
 const label = {
@@ -95,8 +96,9 @@ export function HitStatus({ hit, onCheck, onApply, onDismiss, onRemove, onApplie
 // The GM's attack panel for one NPC.
 // mode: 'combat' shows both rolls, 'damage' only the damage roll
 // win: a fight this NPC has just won, or null: { opponentId, mov, main, offhand }
+// limit: the most this NPC can beat a character by, or null. Never sent to players.
 // loadCharacters: gets this campaign's characters again from the database, updating the list too
-export default function NpcAttack({ npc, mode, win, campaignId, targets, characters, loadCharacters, onClose }) {
+export default function NpcAttack({ npc, mode, win, limit, campaignId, targets, characters, loadCharacters, onClose }) {
   const { shareRoll } = useCampaignRolls(campaignId)
   const { sendHit } = useSentHits(campaignId)
   const { isSeen, askToDefend, cancelAsk } = useAskToDefend(campaignId)
@@ -106,7 +108,10 @@ export default function NpcAttack({ npc, mode, win, campaignId, targets, charact
   const [changes, setChanges] = useState({}) // one-time defense changes, as typed
   const [actions, setActions] = useState(npc.attack.actions)
   const [isExtra, setIsExtra] = useState(false)
-  const [result, setResult] = useState(null)
+  const [result, setResult] = useState(null) // the last fight, as players see it
+  const [original, setOriginal] = useState(null) // what the NPC really rolled in it
+  const [isHeld, setIsHeld] = useState(false) // not shared yet
+  const [checkFirst, setCheckFirst] = useState(loadCheckFirst)
   const [isRolling, setIsRolling] = useState(false)
   const [problem, setProblem] = useState('')
   const [isAsking, setIsAsking] = useState(false) // waiting for the player to defend
@@ -182,10 +187,36 @@ export default function NpcAttack({ npc, mode, win, campaignId, targets, charact
     setNotice('')
   }
 
+  const showFight = (fight) => {
+    const mov = fight.defender ? marginOfVictory(fight, fight.defender) : null
+    const opposed = { ...fight, mov }
+    setResult(opposed)
+    // Fill in the damage roll. After a loss there is nothing to carry over.
+    if (mov < 0) setHit({ ...NO_HIT, lostBy: -mov })
+    else {
+      const crits = opposed.hands.map(({ hand, isCrit }) => [hand, isCrit ? '1' : '0'])
+      setHit({ ...NO_HIT, ...Object.fromEntries(crits), mov: String(mov ?? 0) })
+    }
+    return opposed
+  }
+  const lowerHand = (rolledHand, total) => showFight({
+    ...result, hands: result.hands.map(hand => (hand.hand === rolledHand.hand ? lowerRoll(rolledHand, total) : hand)),
+  })
+  const shareFight = () => {
+    setIsHeld(false)
+    setProblem('')
+    shareRoll(npc.name, result)
+  }
+  const chooseCheckFirst = (isOn) => {
+    setCheckFirst(isOn)
+    storeCheckFirst(isOn)
+  }
+
   const rollForCombat = async () => {
     setProblem('')
     setNotice('')
     setResult(null)
+    setIsHeld(false)
     setIsRolling(true)
     try {
       let defender = null
@@ -203,18 +234,11 @@ export default function NpcAttack({ npc, mode, win, campaignId, targets, charact
         defender = rollCombat(read.setup)
       }
       const rolled = rollCombat({ ...attackSetup, actions })
-      const mov = defender ? marginOfVictory(rolled, defender) : null
-      const opposed = {
-        ...rolled, attackerId: npc.id, targetId: opponentId, target: target.name, isExtra, defender, mov,
-      }
-      setResult(opposed)
-      // Fill in the damage roll. After a loss there is nothing to carry over.
-      if (mov < 0) setHit({ ...NO_HIT, lostBy: -mov })
-      else {
-        const crits = rolled.hands.map(({ hand, isCrit }) => [hand, isCrit ? '1' : '0'])
-        setHit({ ...NO_HIT, ...Object.fromEntries(crits), mov: String(mov ?? 0) })
-      }
-      shareRoll(npc.name, opposed)
+      const limited = defender && character ? limitMargin(rolled, defender, limit) : rolled
+      const opposed = showFight({ ...limited, attackerId: npc.id, targetId: opponentId, target: target.name, isExtra, defender })
+      setOriginal(rolled)
+      setIsHeld(checkFirst)
+      if (!checkFirst) shareRoll(npc.name, opposed)
     } finally {
       setIsRolling(false)
     }
@@ -223,6 +247,10 @@ export default function NpcAttack({ npc, mode, win, campaignId, targets, charact
   // Runs when Roll Damage is pressed. Returns null if the roll can't go ahead.
   const prepareTarget = async () => {
     setProblem('')
+    if (isHeld) {
+      setProblem(mode === 'combat' ? 'Share the combat roll first.' : 'Press Combat and share that roll first.')
+      return null
+    }
     const current = character ? (await loadSheet())?.target : enemyNpc
     if (!current) return null
     const changed = withChanges(current, changes)
@@ -244,6 +272,16 @@ export default function NpcAttack({ npc, mode, win, campaignId, targets, charact
       : isExtra ? 'Extra attacker: type in the MoV.'
         : enemyNpc && !enemyNpc.attack ? `${enemyNpc.name} has no attack stats, so it won't roll. Type in the MoV.` : '')
   const canRoll = combatProblem === '' && !isRolling
+  // "24: wins by 3, crit"
+  const totalText = (rolledHand, total) => {
+    const margin = result.defender ? marginOfVictory({ hands: [{ total }] }, result.defender) : null
+    const notes = [
+      margin !== null && (margin === 0 ? 'ties' : margin > 0 ? `wins by ${margin}` : `loses by ${-margin}`),
+      rolledHand.critOn !== null && total >= rolledHand.critOn && 'crit',
+    ].filter(Boolean).join(', ')
+    return `${total}${notes && `: ${notes}`}${total === rolledHand.total ? ' (rolled)' : ''}`
+  }
+  const lowered = result && !isHeld ? original?.hands.filter(({ hand, total }) => result.hands.find(h => h.hand === hand).total !== total) : []
 
   return (
     <div style={{ marginTop: 8, padding: '12px 14px', background: 'var(--surface)', border: '1px solid var(--border2)', borderRadius: 6 }}>
@@ -251,6 +289,12 @@ export default function NpcAttack({ npc, mode, win, campaignId, targets, charact
         <span style={{ color: 'var(--gold2)', overflowWrap: 'anywhere', minWidth: 0 }}>{npc.name} attacks</span>
         <button type="button" onClick={onClose} style={smallButton}>Close</button>
       </div>
+
+      <label title="See this NPC's rolls first, and change them if you want. Players can't tell."
+        style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12, cursor: 'pointer', color: 'var(--text2)' }}>
+        <input type="checkbox" checked={checkFirst} onChange={e => chooseCheckFirst(e.target.checked)} />
+        Check before sharing
+      </label>
 
       <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'flex-end', marginBottom: 12 }}>
         <label style={{ flex: '1 1 180px', minWidth: 0 }}>
@@ -320,12 +364,30 @@ export default function NpcAttack({ npc, mode, win, campaignId, targets, charact
             <div aria-live="polite">
               <div style={side}>{npc.name} vs {result.target} · Actions spent: {result.actions}</div>
               <div style={handRow}>{result.hands.map(hand => <HandResult key={hand.hand} hand={hand} />)}</div>
+              {lowered.length > 0 && (
+                <div style={{ marginTop: 6, fontSize: '.8rem', color: 'var(--text3)' }}>
+                  Only you can see this: really rolled {lowered.map(hand => `${hand.total} (${hand.label})`).join(' and ')}.
+                </div>
+              )}
               {result.defender && (
                 <>
                   <MovBanner mov={result.mov} winner={`${result.mov > 0 ? npc.name : result.target} wins`} />
                   <div style={side}>{result.target} · Actions spent: {result.defender.actions}</div>
                   <div style={handRow}>{result.defender.hands.map(hand => <HandResult key={hand.hand} hand={hand} />)}</div>
                 </>
+              )}
+              {isHeld && (
+                <HeldBox onShare={shareFight}>
+                  {original.hands.map(rolledHand => (
+                    <label key={rolledHand.hand} style={{ flex: '1 1 200px', minWidth: 0 }}>
+                      <span style={label}>{rolledHand.label}: combat total</span>
+                      <select value={result.hands.find(h => h.hand === rolledHand.hand).total} style={field}
+                        onChange={e => lowerHand(rolledHand, Number(e.target.value))}>
+                        {lowerTotals(rolledHand).map(total => <option key={total} value={total}>{totalText(rolledHand, total)}</option>)}
+                      </select>
+                    </label>
+                  ))}
+                </HeldBox>
               )}
             </div>
           )}
@@ -352,7 +414,7 @@ export default function NpcAttack({ npc, mode, win, campaignId, targets, charact
         </details>
       )}
 
-      <DamageRoller character={{ name: npc.name, campaignId }} stats={NPC_STATS} target={target} prepareTarget={prepareTarget} onFinished={handleFinished} note={damageNote}
+      <DamageRoller character={{ name: npc.name, campaignId }} stats={NPC_STATS} target={target} prepareTarget={prepareTarget} onFinished={handleFinished} checkFirst={checkFirst} note={damageNote}
         slots={attackSetup.slots} mainIndex={attackSetup.mainIndex} offIndex={attackSetup.offIndex}
         waveRank={0} stoneRank={0} ferocityLevel={null} levelMissing={false}
         hit={hit} onHitChange={change => setHit({ ...hit, ...change })} />

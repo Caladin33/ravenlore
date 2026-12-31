@@ -4,6 +4,7 @@ import armorTables from '../data/armor.json'
 import { calculate } from '../utils/calculator'
 import { useCampaignRolls, useCampaignTargets, useSentHits } from '../utils/campaignRolls'
 import { applyHit } from '../utils/characterTarget'
+import { LIMIT_CHOICES, loadNpcLimits, saveNpcLimit } from '../utils/gmAdjust'
 import { MAX_TARGETS, blankTarget, copyTarget } from '../utils/targets'
 import ConfirmModal from './ConfirmModal'
 import NpcAttack, { HitStatus } from './NpcAttack'
@@ -70,6 +71,14 @@ export default function TargetManager({ campaignId, title = 'Targets', character
   const [usedWins, setUsedWins] = useState([]) // roll ids already sent to the Damage button
   const [editing, setEditing] = useState(null) // the target in the form
   const [deleting, setDeleting] = useState(null)
+  const [limits, setLimits] = useState(() => loadNpcLimits(campaignId)) // the most each NPC can win by
+  const [limitFailed, setLimitFailed] = useState(false)
+
+  const setLimit = (id, limit) => {
+    const saved = saveNpcLimit(campaignId, id, limit)
+    setLimitFailed(saved === null)
+    if (saved) setLimits(saved)
+  }
 
   const isFull = targets.length >= MAX_TARGETS
   const isNew = editing && !targets.some(t => t.id === editing.id)
@@ -82,11 +91,14 @@ export default function TargetManager({ campaignId, title = 'Targets', character
   }
   const copy = (target) => {
     const index = targets.indexOf(target)
-    setTargets([...targets.slice(0, index + 1), copyTarget(target, targets), ...targets.slice(index + 1)])
+    const copied = copyTarget(target, targets)
+    setTargets([...targets.slice(0, index + 1), copied, ...targets.slice(index + 1)])
+    if (target.id in limits) setLimit(copied.id, limits[target.id])
   }
   const remove = () => {
     setTargets(targets.filter(t => t.id !== deleting.id))
     if (editing?.id === deleting.id) setEditing(null)
+    if (deleting.id in limits) setLimit(deleting.id, null)
     setDeleting(null)
   }
 
@@ -123,6 +135,7 @@ export default function TargetManager({ campaignId, title = 'Targets', character
       {!isSaved && <div style={warning}>This browser can't save targets, so they will be lost if you reload.</div>}
       {status === 'offline' && <div style={warning}>Not connected. Players will get your changes when you reconnect.</div>}
       {status === 'live' && !isSent && <div style={warning}>Players may not have your last change. Save a target again to resend.</div>}
+      {limitFailed && <div style={warning}>This browser couldn't save that limit, so it hasn't changed.</div>}
       {isFull && <div style={{ marginBottom: 6, color: 'var(--text3)', fontSize: '.78rem' }}>The list is full ({MAX_TARGETS}).</div>}
 
       {isNew && form}
@@ -139,6 +152,18 @@ export default function TargetManager({ campaignId, title = 'Targets', character
               <div style={{ color: 'var(--gold2)', overflowWrap: 'anywhere' }}>{target.name}</div>
               <div style={{ color: 'var(--text3)', fontSize: '.78rem' }}>{summary(target)}</div>
               <div style={{ color: 'var(--text3)', fontSize: '.78rem', overflowWrap: 'anywhere' }}>{attackSummary(target)}</div>
+              {target.attack && (
+                <label title="Quietly lowers this NPC's combat rolls against characters. Players can't see it."
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: 6, marginTop: 4, color: 'var(--text3)', fontSize: '.78rem' }}>
+                  Win by at most
+                  <select value={limits[target.id] ?? ''} aria-label={`${target.name} can win by at most`}
+                    onChange={e => setLimit(target.id, e.target.value === '' ? null : Number(e.target.value))}
+                    style={{ background: 'var(--bg2)', border: '1px solid var(--border)', color: 'var(--text2)', borderRadius: 4, padding: '2px 4px', fontFamily: 'Georgia, serif' }}>
+                    <option value="">No limit</option>
+                    {LIMIT_CHOICES.map(limit => <option key={limit} value={limit}>{limit === 0 ? '0 (tie)' : limit}</option>)}
+                  </select>
+                </label>
+              )}
             </div>
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
               {target.attack && (
@@ -160,7 +185,7 @@ export default function TargetManager({ campaignId, title = 'Targets', character
           </div>
           {editing?.id === target.id && <div style={{ marginTop: 8 }}>{form}</div>}
           {attacking?.id === target.id && target.attack && (
-            <NpcAttack key={attacking.win?.rollId ?? ''} npc={target} mode={attacking.mode} win={attacking.win} campaignId={campaignId}
+            <NpcAttack key={attacking.win?.rollId ?? ''} npc={target} mode={attacking.mode} win={attacking.win} limit={limits[target.id] ?? null} campaignId={campaignId}
               targets={targets} characters={characters} loadCharacters={reload} onClose={() => setAttacking(null)} />
           )}
           {sentHits.filter(hit => hit.npcId === target.id).map(hit => (
