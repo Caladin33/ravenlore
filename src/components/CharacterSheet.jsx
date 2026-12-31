@@ -42,13 +42,13 @@ function StatBox({ label: lbl, value, color }) {
 
 // ── WEAPON MARKS ──────────────────────────────────────────────────────────────
 const MELEE_MARK_OPTIONS = ['none', 'fox', 'serpent', 'tiger', 'heron']
-const RANGED_MARK_OPTIONS = ['none', 'sparrow', 'falcon', 'eagle', 'hawk']
-const MARK_LABELS = { none:'None', fox:'Fox', serpent:'Serpent', tiger:'Tiger', heron:'Heron', sparrow:'Sparrow', falcon:'Falcon', eagle:'Eagle', hawk:'Hawk' }
+const RANGED_MARK_OPTIONS = ['none', 'sparrow', 'falcon', 'raven', 'eagle']
+const MARK_LABELS = { none:'None', fox:'Fox', serpent:'Serpent', tiger:'Tiger', heron:'Heron', sparrow:'Sparrow', falcon:'Falcon', raven:'Raven', eagle:'Eagle' }
 
 function getAvailableMarks(char, markList) {
   return markList.filter(m => {
     if (m === 'none') return true
-    const skillName = m.charAt(0).toUpperCase() + m.slice(1) + ' Mark'
+    const skillName = 'Weapon Mark ' + MARK_LABELS[m]
     return (parseInt(char.martialSkills?.[skillName]?.rank) || 0) >= 1
   })
 }
@@ -199,7 +199,7 @@ function WeaponSlotRow({ slot, calcSlot, onEdit, onRemove, isRanged, activeFormD
 
   const movLabel = isRanged ? 'HS' : 'MoV'
   const dmgFixed = isUnarmedWithForm ? 0 : calcSlot.damage
-  const dmgMoV = calcSlot.movDamageRate
+  const dmgMoV = isRanged ? calcSlot.hsDamageRate : calcSlot.movDamageRate
   const dmgMain = isUnarmedWithForm ? calcSlot.formDamage : `${calcSlot.damageDie}${dmgFixed >= 0 ? '+' : ''}${dmgFixed}`
   const dmgSuffix = (!isUnarmedWithForm && dmgMoV > 0) ? { num: `+${dmgMoV}/`, lbl: movLabel } : null
 
@@ -208,7 +208,7 @@ function WeaponSlotRow({ slot, calcSlot, onEdit, onRemove, isRanged, activeFormD
   const prMain = `${prFixed}`
   const prSuffix = prMoV > 0 ? { num: `+${prMoV}/`, lbl: movLabel } : null
 
-  const apFixed = isRanged ? 0 : (calcSlot.armorBypass ?? 0)
+  const apFixed = calcSlot.armorBypass ?? 0
   const apMoV = isRanged ? calcSlot.hsArmorBypassRate : calcSlot.movBypassRate
   const apMain = (apFixed === 0 && (!apMoV || apMoV === 0)) ? '—' : `${apFixed}`
   const apSuffix = (apMoV > 0 && apMain !== '—') ? { num: `+${apMoV}/`, lbl: movLabel } : null
