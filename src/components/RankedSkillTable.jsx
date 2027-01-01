@@ -24,11 +24,13 @@ export const THEMES = {
 
 const GRID = '1fr 72px 52px'
 
+// Limits on using a skill, not on learning it. Shown as tags.
 const FLAG_PATTERNS = [
   /^special attack/i, /^melee only/i, /^2-handed only/i, /^2-handed slashing only/i,
   /^blunt$/i, /^piercing weapon$/i, /^passive$/i, /^active$/i,
   /^no awkward weapons/i, /^can not be a quick or light weapon/i, /^quick and light weapons only/i,
   /^long weapon/i, /^short weapon/i, /^shield\b/i,
+  /^dual wielding only/i, /^quick weapons only/i, /^bow only/i, /^piercing weapons with/i,
 ]
 
 const IGNORE_PATTERNS = [
@@ -244,6 +246,7 @@ function checkPrereq(prereqStr, char, stats) {
     // Plain "or" conditions that are not mark lists
     if (
       / or /i.test(token) &&
+      !FLAG_PATTERNS.some(p => p.test(token)) &&
       !/mark\s+or\s+shaman/i.test(token) &&
       !/\bmark\s+of\b/i.test(token) &&
       !/shaman\s+symbol\s+of/i.test(token)
