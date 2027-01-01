@@ -36,7 +36,6 @@ export default function MovementAttack({ character, stats, held, ferocity, move,
   const { shareMove } = useCampaignRolls(campaignId)
   const { targets, status } = useCampaignTargets(campaignId)
   const { canAnswer, ask, give, cancel } = useAskGm(campaignId, 'check')
-  const [weaponChoice, setWeaponChoice] = useState(0)
   const [rear, setRear] = useState(false)
   const [extra, setExtra] = useState('0')
   const [isWaiting, setIsWaiting] = useState(false) // for the check
@@ -45,7 +44,7 @@ export default function MovementAttack({ character, stats, held, ferocity, move,
   // Leaving the page takes the pop-up off the GM's screen
   useEffect(() => cancel, [cancel])
 
-  const weapon = move.weapons[weaponChoice] ?? move.weapons[0]
+  const { weapon } = move
   const noDamage = [weapon.mainIndex, weapon.offIndex].filter(index => index !== null).map(index => weapon.slots[index]).find(slot => !hasDamageDie(slot))
   const target = targetChoice.id === 'custom' ? targetChoice.custom : targets.find(t => t.id === targetChoice.id) ?? null
   const extraDamage = extra.trim() === '' ? 0 : /^-?\d{1,3}$/.test(extra.trim()) ? Number(extra) : null
@@ -108,19 +107,10 @@ export default function MovementAttack({ character, stats, held, ferocity, move,
 
       <fieldset disabled={isWaiting} style={{ border: 0, margin: 0, padding: 0, minWidth: 0 }}>
         <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'flex-end', marginBottom: 12 }}>
-          {move.weapons.length === 1 ? (
-            <div style={{ flex: '1 1 160px', minWidth: 0 }}>
-              <span style={label}>Attacking With</span>
-              <div style={{ padding: '6px 0', fontSize: '.95rem', color: 'var(--text)', overflowWrap: 'anywhere' }}>{weaponText(weapon)}</div>
-            </div>
-          ) : (
-            <label style={{ flex: '1 1 160px', minWidth: 0 }}>
-              <span style={label}>Attacking With</span>
-              <select value={weaponChoice} onChange={e => setWeaponChoice(Number(e.target.value))} style={field}>
-                {move.weapons.map((option, index) => <option key={index} value={index}>{weaponText(option)}</option>)}
-              </select>
-            </label>
-          )}
+          <div style={{ flex: '1 1 160px', minWidth: 0 }}>
+            <span style={label}>Attacking With</span>
+            <div style={{ padding: '6px 0', fontSize: '.95rem', color: 'var(--text)', overflowWrap: 'anywhere' }}>{weaponText(weapon)}</div>
+          </div>
           <label style={{ flex: '1 1 84px' }}>
             <span style={label}>Attack From</span>
             <select value={rear ? 'rear' : 'front'} onChange={e => setRear(e.target.value === 'rear')} style={field}>

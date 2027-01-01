@@ -136,56 +136,59 @@ const alone = (slot) => ({ slots: [slot], mainIndex: 0, offIndex: null })
 const attackingHands = ({ canFight, mainIndex, offIndex }) =>
   (!canFight ? [] : offIndex === null || offIndex === mainIndex || offIndex === SHIELD_SLOT ? [mainIndex] : [mainIndex, offIndex])
 const oneHand = ({ slots, mainIndex, offIndex }, index) => ({ slots, mainIndex: index, offIndex: offIndex === mainIndex ? index : null })
-const eachHand = ({ held }) => attackingHands(held).map(index => oneHand(held, index))
 
-// "Piercing Weapons with Serpent Mark or Unarmed". Both hands strike if both fit.
-function suddenHands({ held }) {
-  const hands = attackingHands(held).filter(index => held.slots[index].name === 'Unarmed' || (held.slots[index].piercing && hasMark(held.slots[index], 'serpent')))
-  if (hands.length === 2) return [{ slots: held.slots, mainIndex: hands[0], offIndex: hands[1] }]
-  return hands.map(index => oneHand(held, index))
+// The hands that fit attack together, each with its own damage roll. null if none do.
+function handsThatFit(held, fits) {
+  const hands = attackingHands(held).filter(index => fits(held.slots[index]))
+  if (hands.length === 0) return null
+  return hands.length === 2 ? { slots: held.slots, mainIndex: hands[0], offIndex: hands[1] } : oneHand(held, hands[0])
 }
+const everyHand = ({ held }) => handsThatFit(held, () => true)
+
+// "Piercing Weapons with Serpent Mark or Unarmed"
+const suddenHands = ({ held }) => handsThatFit(held, (slot) => slot.name === 'Unarmed' || (slot.piercing && hasMark(slot, 'serpent')))
 
 // skill: the skill it comes from, if that has another name
 // isSurprise: an Awareness Check avoids it. isReckless: Precision is halved.
-// weapons: the ways it can be made now, in the format rollDamage() takes. None means it can't.
+// weapon: what it's made with now, in the format rollDamage() takes, or null if it can't be
 const MOVES = {
   Kick: {
     cost: 1, isSurprise: true, says: (target) => `kicks ${target}`, summary: () => '1d4 + damage bonus',
-    weapons: ({ stats }) => [alone(plainSlot('Kick', 4, stats.unarmedSlot.precision, stats.damageBonus))],
+    weapon: ({ stats }) => alone(plainSlot('Kick', 4, stats.unarmedSlot.precision, stats.damageBonus)),
   },
   'Shield Punch': {
     cost: 1, isSurprise: true, says: (target) => `punches ${target} with a shield`, summary: () => '1d6 + damage bonus',
-    weapons: ({ stats, held }) => (holdsShield(held) ? [alone(plainSlot('Shield Punch', 6, stats.shieldSlot.precision, stats.damageBonus))] : []),
+    weapon: ({ stats, held }) => (holdsShield(held) ? alone(plainSlot('Shield Punch', 6, stats.shieldSlot.precision, stats.damageBonus)) : null),
   },
   'Sudden Strike': {
     cost: 1, isSurprise: true, says: (target) => `strikes ${target} suddenly`, summary: () => 'Normal weapon damage',
-    weapons: suddenHands,
+    weapon: suddenHands,
   },
   'Reckless Strike': {
-    skill: 'Reckless Rage', cost: 0, isReckless: true, says: (target) => `strikes ${target} recklessly`, summary: () => 'One damage roll, Precision halved',
-    weapons: eachHand,
+    skill: 'Reckless Rage', cost: 0, isReckless: true, says: (target) => `strikes ${target} recklessly`, summary: () => 'One damage roll for each hand that attacks, Precision halved',
+    weapon: everyHand,
   },
   'Leap Attack': {
-    cost: 1, isReckless: true, says: (target) => `leaps at ${target}`, summary: () => 'Move at least 10 feet. Damage bonus added once more, Precision halved',
-    weapons: eachHand, damage: (stats) => stats.damageBonus,
+    cost: 1, isReckless: true, says: (target) => `leaps at ${target}`, summary: () => 'Move at least 10 feet. One damage roll for each hand that attacks, damage bonus added once more, Precision halved',
+    weapon: everyHand, damage: (stats) => stats.damageBonus,
   },
 }
 
-// Returns { usable: [{ name, cost, summary, isSurprise, weapons: [{ slots, mainIndex, offIndex, special }] }], unusable: [name] }
+// Returns { usable: [{ name, cost, summary, isSurprise, weapon: { slots, mainIndex, offIndex, special } }], unusable: [name] }
 // special is what rollDamage() takes
 export function movementAttacks(character, stats, held) {
   const known = Object.entries(MOVES).filter(([name, { skill = name }]) => rankOf(character, skill) > 0).map(([name, move]) => {
     const effect = { damage: move.damage?.(stats) ?? 0, halvePrecision: move.isReckless === true }
-    const special = { name, main: effect, offhand: effect }
+    const weapon = move.weapon({ stats, held })
     return {
       name, cost: move.cost, isSurprise: move.isSurprise === true,
       summary: `${move.summary()}${move.isSurprise ? `. An Awareness Check ${AWARENESS_CHECK} avoids it` : ''}`,
-      weapons: move.weapons({ stats, held }).map(weapon => ({ ...weapon, special })),
+      weapon: weapon && { ...weapon, special: { name, main: effect, offhand: effect } },
     }
   })
   return {
-    usable: known.filter(({ weapons }) => weapons.length > 0),
-    unusable: known.filter(({ weapons }) => weapons.length === 0).map(({ name }) => name),
+    usable: known.filter(({ weapon }) => weapon),
+    unusable: known.filter(({ weapon }) => !weapon).map(({ name }) => name),
   }
 }
 

@@ -289,8 +289,8 @@ const rapier = (mark) => ({ ...weapon('Rapier', 'Quick', mark), piercing: true }
 const moves = (held, ranks = MOVES) => movementAttacks(fighter(ranks), stats, held)
 const moveNames = (held) => moves(held).usable.map(({ name }) => name)
 const move = (name, held) => moves(held).usable.find(attack => attack.name === name)
-const strike = (name, held, { choice = 0, d20 = 5, die = 2, against = target(), ...more } = {}) =>
-  rollDamage({ ...move(name, held).weapons[choice], target: against, roll: (sides) => (sides === 20 ? d20 : die), ...more }).results
+const strike = (name, held, { d20 = 5, die = 2, against = target(), ...more } = {}) =>
+  rollDamage({ ...move(name, held).weapon, target: against, roll: (sides) => (sides === 20 ? d20 : die), ...more }).results
 
 test('movement attacks depend on what is held', () => {
   assert.deepEqual(moveNames(hold(sword)), ['Kick', 'Reckless Strike', 'Leap Attack'])
@@ -305,15 +305,18 @@ test('movement attacks depend on what is held', () => {
   assert.deepEqual(moves(hold(sword), { 'Reckless Rage': 1 }).usable.map(({ name, cost }) => [name, cost]), [['Reckless Strike', 0]])
 })
 
-test('with two weapons, Sudden Strike uses every hand that fits, and the others pick one', () => {
+test('with two weapons, every hand that fits gets its own damage roll', () => {
   const both = hold(rapier('serpent'), weapon('Unarmed', 'Quick'))
   assert.deepEqual(strike('Sudden Strike', both).map(({ hand, label }) => [hand, label]), [['offhand', 'Unarmed'], ['main', 'Rapier']])
   assert.deepEqual(strike('Sudden Strike', hold(sword, rapier('serpent'))).map(({ label }) => label), ['Rapier'])
   const dual = hold(sword, dagger)
   for (const name of ['Reckless Strike', 'Leap Attack']) {
-    assert.deepEqual([0, 1].map(choice => strike(name, dual, { choice }).map(({ label }) => label)), [['Long Sword'], ['Dagger']])
+    const hands = strike(name, dual)
+    assert.deepEqual(hands.map(({ label }) => label), ['Dagger', 'Long Sword'])
+    for (const { precision, damage } of hands) assert.deepEqual([precision, damage.special], [2, name === 'Leap Attack' ? 3 : 0], name)
   }
-  assert.equal(move('Reckless Strike', hold(sword, 'shield')).weapons.length, 1, 'an offhand shield only defends')
+  assert.equal(strike('Reckless Strike', hold(sword, 'shield')).length, 1, 'an offhand shield only defends')
+  assert.equal(strike('Reckless Strike', hold(greatSword, 'both')).length, 1, 'one weapon in both hands')
 })
 
 test('Kick and Shield Punch use the full damage bonus, and no breaches or bypass', () => {
