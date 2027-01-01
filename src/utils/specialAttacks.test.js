@@ -5,7 +5,9 @@ import {
 } from './combatRoll.js'
 import { LOCATIONS, chooseLocation, cleanDamageRoll, damageText, outcomeLines, resolveDamage, rollDamage } from './damageRoll.js'
 import { cleanNpcAnswer, cleanNpcAsk, limitMargin } from './gmAdjust.js'
-import { defenseTactics, pushText, rangedSpecials, specialAttacks } from './specialAttacks.js'
+import {
+  cleanCheckAnswer, cleanCheckAsk, cleanMove, defenseTactics, moveText, movementAttacks, pushText, rangedSpecials, specialAttacks,
+} from './specialAttacks.js'
 
 const weapon = (name, weaponClass, mark = 'none') => ({
   name, slotLabel: name, weaponClass, mark, combatDie: 'd10', damageDie: '1d8', expertise: 5, damage: 2, precision: 4,
@@ -278,4 +280,86 @@ test('ranged special attacks depend on the weapon and its mark', () => {
   const { usable, unusable } = rangedSpecials(fighter({ Overdraw: 1, 'Rapid Fire': '2' }), { ranged: [ranged('Thrown')] })
   assert.deepEqual([usable[0].rank, usable[0].weapons.length, unusable], [2, 1, ['Overdraw']])
   assert.deepEqual(rangedSpecials({}, { ranged: [ranged('Bow')] }), { usable: [], unusable: [] })
+})
+
+// ── AT THE END OF MOVEMENT ────────────────────────────────────────────────────
+const MOVES = { Kick: 1, 'Shield Punch': 1, 'Sudden Strike': 1, 'Reckless Rage': 1, 'Leap Attack': 1 }
+const stats = { damageBonus: 3, unarmedSlot: weapon('Unarmed', 'Quick'), shieldSlot: { ...weapon('Small Shield', 'Shield'), precision: -2 } }
+const rapier = (mark) => ({ ...weapon('Rapier', 'Quick', mark), piercing: true })
+const moves = (held, ranks = MOVES) => movementAttacks(fighter(ranks), stats, held)
+const moveNames = (held) => moves(held).usable.map(({ name }) => name)
+const move = (name, held) => moves(held).usable.find(attack => attack.name === name)
+const strike = (name, held, { choice = 0, d20 = 5, die = 2, against = target(), ...more } = {}) =>
+  rollDamage({ ...move(name, held).weapons[choice], target: against, roll: (sides) => (sides === 20 ? d20 : die), ...more }).results
+
+test('movement attacks depend on what is held', () => {
+  assert.deepEqual(moveNames(hold(sword)), ['Kick', 'Reckless Strike', 'Leap Attack'])
+  assert.deepEqual(moveNames(hold(sword, 'shield')), ['Kick', 'Shield Punch', 'Reckless Strike', 'Leap Attack'])
+  assert.deepEqual(moveNames(hold(null)), ['Kick', 'Sudden Strike', 'Reckless Strike', 'Leap Attack'])
+  assert.deepEqual(moveNames(hold(null, null, false)), ['Kick'], 'holding a bow')
+  for (const mark of ['serpent', 'tiger', 'heron']) assert.ok(moveNames(hold(rapier(mark))).includes('Sudden Strike'), mark)
+  for (const mark of ['none', 'fox']) assert.ok(!moveNames(hold(rapier(mark))).includes('Sudden Strike'), mark)
+  assert.ok(!moveNames(hold(weapon('Long Sword', 'Melee', 'heron'))).includes('Sudden Strike'), 'not piercing')
+  assert.deepEqual(moves(hold(null, null, false)).unusable, ['Shield Punch', 'Sudden Strike', 'Reckless Strike', 'Leap Attack'])
+  assert.deepEqual(moves(hold(sword), {}), { usable: [], unusable: [] })
+  assert.deepEqual(moves(hold(sword), { 'Reckless Rage': 1 }).usable.map(({ name, cost }) => [name, cost]), [['Reckless Strike', 0]])
+})
+
+test('with two weapons, Sudden Strike uses every hand that fits, and the others pick one', () => {
+  const both = hold(rapier('serpent'), weapon('Unarmed', 'Quick'))
+  assert.deepEqual(strike('Sudden Strike', both).map(({ hand, label }) => [hand, label]), [['offhand', 'Unarmed'], ['main', 'Rapier']])
+  assert.deepEqual(strike('Sudden Strike', hold(sword, rapier('serpent'))).map(({ label }) => label), ['Rapier'])
+  const dual = hold(sword, dagger)
+  for (const name of ['Reckless Strike', 'Leap Attack']) {
+    assert.deepEqual([0, 1].map(choice => strike(name, dual, { choice }).map(({ label }) => label)), [['Long Sword'], ['Dagger']])
+  }
+  assert.equal(move('Reckless Strike', hold(sword, 'shield')).weapons.length, 1, 'an offhand shield only defends')
+})
+
+test('Kick and Shield Punch use the full damage bonus, and no breaches or bypass', () => {
+  const held = hold({ ...sword, damage: 9, breaches: 4, armorBypass: 5 }, 'shield')
+  const [kick] = strike('Kick', held)
+  assert.deepEqual([kick.damage.die, kick.damage.weapon, kick.precision, kick.breaches, kick.bypass], ['1d4', 3, 4, 0, 0])
+  const [punch] = strike('Shield Punch', held)
+  assert.deepEqual([punch.damage.die, punch.damage.weapon, punch.precision, punch.breaches, punch.bypass], ['1d6', 3, -2, 0, 0])
+  assert.equal(strike('Kick', held, { rear: true })[0].damage.crits, 4, 'a rear crit')
+})
+
+test('reckless attacks halve Precision after every bonus and the limit of 25, rounding down', () => {
+  const halved = (precision, more) => strike('Reckless Strike', hold({ ...sword, precision }), more)[0].precision
+  assert.deepEqual([0, 1, 2, 7, 8, 25, 26, 40, -1, -4, -5].map(n => halved(n)), [0, 0, 1, 3, 4, 12, 12, 12, -1, -2, -3])
+  assert.equal(halved(4, { waveRank: 3 }), 3)
+  for (const name of ['Kick', 'Sudden Strike']) assert.equal(strike(name, hold(null))[0].precision, 4, name)
+})
+
+test('Leap Attack adds the full damage bonus once more, and Committed Strikes still counts', () => {
+  const [plain] = strike('Reckless Strike', hold(dagger))
+  const [leap] = strike('Leap Attack', hold(dagger))
+  assert.equal(leap.damage.total, plain.damage.total + 3)
+  assert.match(damageText(leap), /\+ 3 Leap Attack/)
+  const committed = (held) => strike('Leap Attack', held, { hasCommittedStrikes: true, damageBonus: 3 })[0].damage.committed
+  assert.deepEqual([committed(hold(greatSword, 'both')), committed(hold(sword, 'both'))], [3, 0])
+})
+
+test('shared movement attacks are checked', () => {
+  const hands = strike('Kick', hold(sword))
+  const kick = { id: 'a', character: 'Joe', target: 'Goblin 3', attack: 'Kick', rear: false, hands }
+  const clean = cleanMove({ ...kick, cost: 9, mov: 8 })
+  assert.deepEqual([clean.kind, clean.attack, clean.cost, clean.isAvoided, clean.hands.length, clean.mov], ['move', 'Kick', 1, false, 1, undefined])
+  assert.deepEqual(cleanMove(JSON.parse(JSON.stringify(clean))), clean)
+  assert.deepEqual(cleanMove({ ...kick, isAvoided: true, hands: [] }).hands, [])
+  const bad = [null, {}, { ...kick, id: '' }, { ...kick, attack: 'toString' }, { ...kick, attack: ['Kick'] }, { ...kick, rear: 1 }, { ...kick, hands: [] },
+    { ...kick, hands: null }, { ...kick, isAvoided: true }, { ...kick, attack: 'Leap Attack', isAvoided: true, hands: [] }]
+  bad.forEach((item, i) => assert.equal(cleanMove(item), null, `case ${i}`))
+  assert.equal(moveText('Kick', 'Goblin 3'), 'kicks Goblin 3')
+})
+
+test('checks the messages about an Awareness Check', () => {
+  const ask = { id: 'a', character: 'Joe', target: 'Goblin 3', attack: 'Kick' }
+  assert.deepEqual(cleanCheckAsk({ ...ask, extra: 1 }), ask)
+  for (const bad of [null, {}, { ...ask, id: 4 }, { ...ask, character: '' }, { ...ask, target: null }, { ...ask, attack: 'Win' }, { ...ask, attack: 'Leap Attack' }]) {
+    assert.equal(cleanCheckAsk(bad), null)
+  }
+  assert.deepEqual(cleanCheckAnswer({ id: 'a', hasPassed: false, extra: 1 }), { id: 'a', hasPassed: false })
+  for (const bad of [null, {}, { id: 'a' }, { id: 'a', hasPassed: 'no' }, { hasPassed: true }]) assert.equal(cleanCheckAnswer(bad), null)
 })

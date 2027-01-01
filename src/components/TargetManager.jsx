@@ -9,6 +9,7 @@ import { MAX_TARGETS, blankTarget, copyTarget } from '../utils/targets'
 import ConfirmModal from './ConfirmModal'
 import NpcAttack, { HitStatus } from './NpcAttack'
 import NpcShoot from './NpcShoot'
+import CheckPrompt from './CheckPrompt'
 import PenaltyPrompt from './PenaltyPrompt'
 import TargetEditor from './TargetEditor'
 
@@ -213,6 +214,7 @@ export default function TargetManager({ campaignId, title = 'Targets', character
       })}
 
       <PenaltyPrompt campaignId={campaignId} />
+      <CheckPrompt campaignId={campaignId} />
       {deleting && (
         <ConfirmModal message={`Delete ${deleting.name} from your targets?`} confirmLabel="Delete" dangerous
           onConfirm={remove} onCancel={() => setDeleting(null)} />

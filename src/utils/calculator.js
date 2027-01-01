@@ -589,6 +589,7 @@ const platePerLoc = {}
       twoHanded: isTwoHanded,
       mark: slot.mark?.toLowerCase() || 'none',
       weaponClass: weapon.weaponClass,
+      piercing: isPiercing,
       combatDie,
       damageDie,
       expertise,

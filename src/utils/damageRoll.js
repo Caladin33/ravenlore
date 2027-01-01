@@ -46,6 +46,10 @@ export function parseDamage(text) {
   return { count, sides, bonus }
 }
 
+export function hasDamageDie(slot) {
+  try { return Boolean(parseDamage(slot.formDamage ?? slot.damageDie)) } catch { return false }
+}
+
 export function ferocityDamage(spellLevel, hasForm) {
   return hasForm && spellLevel !== null ? Math.ceil(spellLevel / 3) : 0
 }
@@ -81,7 +85,7 @@ export function locate(targeting) {
 
 // Rolls targeting and damage for one hand. Nothing is taken off the target yet.
 // special: a special attack made with this hand, or null: { name, and any of
-//   damage, precision (bonuses), noPrecision, doubleShield (true) }
+//   damage, precision (bonuses), noPrecision, halvePrecision, doubleShield (true) }
 export function rollTargeting({ hand, slot, crits, committed = 0, special = null, attack, target, roll = rollDie }) {
   const { mov, rear, hasBackstab, waveRank, stoneRank, extraDamage, ferocity } = attack
   const critsFromRear = rearCrits(rear, hasBackstab, slot.name)
@@ -89,7 +93,8 @@ export function rollTargeting({ hand, slot, crits, committed = 0, special = null
   const fullPrecision = special?.noPrecision ? 0
     : slot.precision + movBonus(slot.movPrecisionRate, mov) + waveRank + (special?.precision ?? 0)
   const fullEvasion = (rear ? target.rearEvasion : target.evasion + target.parryBonus) + target.windRank
-  const precision = Math.min(MAX_PRECISION, fullPrecision)
+  const cappedPrecision = Math.min(MAX_PRECISION, fullPrecision)
+  const precision = special?.halvePrecision ? Math.floor(cappedPrecision / 2) : cappedPrecision
   const evasion = Math.min(MAX_EVASION, fullEvasion)
   const d20 = roll(20)
   const targeting = d20 + precision - evasion

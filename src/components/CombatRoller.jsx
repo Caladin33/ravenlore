@@ -88,8 +88,11 @@ export function MovBanner({ fight: { mov, winner, isHalved }, text, forDefender 
 // ── ROLLER ────────────────────────────────────────────────────────────────────
 // held: the weapons and stance from heldWeapons(). ferocity: { active, level }. Both are set in the Equip area.
 // special: the special attack being made, from specialAttacks(), or null. Ones that only defend have no damage roll.
-export default function CombatRoller({ character, stats, held, ferocity, special = null, targetChoice, onTargetChoice }) {
-  const [actions, setActions] = useState(DEFAULT_ACTIONS - (special?.cost ?? 0))
+// spent: { name, cost } of a movement attack just made, or null. Its actions come off the first roll.
+// onRolled: runs after each roll
+export default function CombatRoller({ character, stats, held, ferocity, special = null, spent = null, onRolled, targetChoice, onTargetChoice }) {
+  const usualActions = DEFAULT_ACTIONS - (special?.cost ?? 0)
+  const [actions, setActions] = useState(Math.max(MIN_ACTIONS, usualActions - (spent?.cost ?? 0)))
   const [result, setResult] = useState(null)
   const [hit, setHit] = useState(NO_HIT) // MoV and crits for the damage roll
   const [isRolling, setIsRolling] = useState(false) // waiting for the target's roll
@@ -141,6 +144,8 @@ export default function CombatRoller({ character, stats, held, ferocity, special
       setHit({ ...NO_HIT, ...Object.fromEntries(crits), mov: String(mov ?? 0) })
     }
     shareRoll(character.name, opposed)
+    if (spent) setActions(usualActions)
+    onRolled()
   }
 
   // Crits and MoV belong to the target that was rolled against
@@ -170,6 +175,12 @@ export default function CombatRoller({ character, stats, held, ferocity, special
       {special && (
         <div style={{ marginBottom: 12, fontSize: '.85rem', color: 'var(--text2)' }}>
           {special.summary}{onlyHand}{special.cost > 0 && `. It costs ${special.cost} action, already taken off the Actions below.`}
+        </div>
+      )}
+
+      {spent && !evades && (
+        <div style={{ marginBottom: 12, fontSize: '.85rem', color: 'var(--text2)' }}>
+          {spent.name} used {spent.cost} action, already taken off the Actions below.
         </div>
       )}
 

@@ -1,8 +1,8 @@
-// Special attacks for combat rolls and shots.
+// Special attacks for combat rolls, shots and the end of movement.
 // Pure functions: they say who can use each attack, what it costs and what it changes.
 // The rules come from the skill descriptions in data/martialSkills.json.
 import { DESPERATE_EVASION, DESPERATE_MOV, FEND_OFF, FEND_OFF_BONUS, SHIELD_SLOT } from './combatRoll.js'
-import { COMMITTED_STRIKES_WEAPONS } from './damageRoll.js'
+import { COMMITTED_STRIKES_WEAPONS, cleanDamageRoll } from './damageRoll.js'
 import { AIMED_ACTIONS, AIMED_SHOT, OVERDRAW, RAPID_FIRE, SKY_SHOT, SKY_SHOT_PRECISION } from './rangedRoll.js'
 
 export const MAX_PUSH_FEET = 10
@@ -118,4 +118,113 @@ export function defenseTactics(character, held) {
 export function pushText(name, mov) {
   const feet = ATTACKS[name]?.pushes ? Math.min(MAX_PUSH_FEET, mov) : 0
   return feet > 0 ? `pushed back ${feet} ${feet === 1 ? 'foot' : 'feet'}, depending on size` : ''
+}
+
+// ── AT THE END OF MOVEMENT ────────────────────────────────────────────────────
+// One damage roll before combat, with no combat roll, so the MoV is 0.
+
+export const AWARENESS_CHECK = 25 // passing it avoids a surprise attack
+
+// Kick and Shield Punch: their own die with the full damage bonus
+const plainSlot = (name, die, precision, damageBonus) => ({
+  name, slotLabel: name, damageDie: `1d${die}`, damage: damageBonus, precision, critDamage: die,
+  breaches: 0, armorBypass: 0, movDamageRate: 0, movPrecisionRate: 0, movBypassRate: 0,
+})
+const alone = (slot) => ({ slots: [slot], mainIndex: 0, offIndex: null })
+
+// The hands that attack, as slot indexes: main first
+const attackingHands = ({ canFight, mainIndex, offIndex }) =>
+  (!canFight ? [] : offIndex === null || offIndex === mainIndex || offIndex === SHIELD_SLOT ? [mainIndex] : [mainIndex, offIndex])
+const oneHand = ({ slots, mainIndex, offIndex }, index) => ({ slots, mainIndex: index, offIndex: offIndex === mainIndex ? index : null })
+const eachHand = ({ held }) => attackingHands(held).map(index => oneHand(held, index))
+
+// "Piercing Weapons with Serpent Mark or Unarmed". Both hands strike if both fit.
+function suddenHands({ held }) {
+  const hands = attackingHands(held).filter(index => held.slots[index].name === 'Unarmed' || (held.slots[index].piercing && hasMark(held.slots[index], 'serpent')))
+  if (hands.length === 2) return [{ slots: held.slots, mainIndex: hands[0], offIndex: hands[1] }]
+  return hands.map(index => oneHand(held, index))
+}
+
+// skill: the skill it comes from, if that has another name
+// isSurprise: an Awareness Check avoids it. isReckless: Precision is halved.
+// weapons: the ways it can be made now, in the format rollDamage() takes. None means it can't.
+const MOVES = {
+  Kick: {
+    cost: 1, isSurprise: true, says: (target) => `kicks ${target}`, summary: () => '1d4 + damage bonus',
+    weapons: ({ stats }) => [alone(plainSlot('Kick', 4, stats.unarmedSlot.precision, stats.damageBonus))],
+  },
+  'Shield Punch': {
+    cost: 1, isSurprise: true, says: (target) => `punches ${target} with a shield`, summary: () => '1d6 + damage bonus',
+    weapons: ({ stats, held }) => (holdsShield(held) ? [alone(plainSlot('Shield Punch', 6, stats.shieldSlot.precision, stats.damageBonus))] : []),
+  },
+  'Sudden Strike': {
+    cost: 1, isSurprise: true, says: (target) => `strikes ${target} suddenly`, summary: () => 'Normal weapon damage',
+    weapons: suddenHands,
+  },
+  'Reckless Strike': {
+    skill: 'Reckless Rage', cost: 0, isReckless: true, says: (target) => `strikes ${target} recklessly`, summary: () => 'One damage roll, Precision halved',
+    weapons: eachHand,
+  },
+  'Leap Attack': {
+    cost: 1, isReckless: true, says: (target) => `leaps at ${target}`, summary: () => 'Move at least 10 feet. Damage bonus added once more, Precision halved',
+    weapons: eachHand, damage: (stats) => stats.damageBonus,
+  },
+}
+
+// Returns { usable: [{ name, cost, summary, isSurprise, weapons: [{ slots, mainIndex, offIndex, special }] }], unusable: [name] }
+// special is what rollDamage() takes
+export function movementAttacks(character, stats, held) {
+  const known = Object.entries(MOVES).filter(([name, { skill = name }]) => rankOf(character, skill) > 0).map(([name, move]) => {
+    const effect = { damage: move.damage?.(stats) ?? 0, halvePrecision: move.isReckless === true }
+    const special = { name, main: effect, offhand: effect }
+    return {
+      name, cost: move.cost, isSurprise: move.isSurprise === true,
+      summary: `${move.summary()}${move.isSurprise ? `. An Awareness Check ${AWARENESS_CHECK} avoids it` : ''}`,
+      weapons: move.weapons({ stats, held }).map(weapon => ({ ...weapon, special })),
+    }
+  })
+  return {
+    usable: known.filter(({ weapons }) => weapons.length > 0),
+    unusable: known.filter(({ weapons }) => weapons.length === 0).map(({ name }) => name),
+  }
+}
+
+// "kicks Goblin 3"
+export const moveText = (name, target) => MOVES[name].says(target)
+
+// ── CHECKING MESSAGES ─────────────────────────────────────────────────────────
+// These arrive over a public channel, so each is rebuilt from known fields.
+
+const cleanText = (value, max) => (typeof value === 'string' ? value.trim().slice(0, max) : '')
+const isMove = (name) => typeof name === 'string' && Object.hasOwn(MOVES, name)
+
+// A finished attack: { id, character, target (a name), attack (its name), rear, isAvoided,
+// hands (from the damage roll, [] if avoided) }, or null. Adds its cost.
+export function cleanMove(move) {
+  const id = cleanText(move?.id, 64)
+  if (!id || !isMove(move.attack) || typeof move.rear !== 'boolean' || !Array.isArray(move.hands)) return null
+  const { cost, isSurprise } = MOVES[move.attack]
+  const isAvoided = move.isAvoided === true
+  if (isAvoided && (!isSurprise || move.hands.length > 0)) return null
+  const damage = isAvoided ? null : cleanDamageRoll({ ...move, mov: 0 })
+  if (!isAvoided && !damage) return null
+  return {
+    id, kind: 'move',
+    character: cleanText(move.character, 60) || 'Unknown',
+    target: cleanText(move.target, 60) || 'Target',
+    attack: move.attack, cost, rear: move.rear, isAvoided, hands: damage?.hands ?? [],
+  }
+}
+
+// To the GM, when a check could avoid an attack: { id, character, target (names), attack }, or null
+export function cleanCheckAsk(ask) {
+  const id = cleanText(ask?.id, 64)
+  const [character, target] = [ask?.character, ask?.target].map(name => cleanText(name, 60))
+  if (!id || !character || !target || !isMove(ask.attack) || !MOVES[ask.attack].isSurprise) return null
+  return { id, character, target, attack: ask.attack }
+}
+
+export function cleanCheckAnswer(answer) {
+  const id = cleanText(answer?.id, 64)
+  return id && typeof answer.hasPassed === 'boolean' ? { id, hasPassed: answer.hasPassed } : null
 }

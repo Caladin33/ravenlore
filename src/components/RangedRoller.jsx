@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { DEFAULT_ACTIONS } from '../utils/combatRoll'
 import { LOCATIONS, parseDamage } from '../utils/damageRoll'
-import { useAskPenalty, useCampaignRolls, useCampaignTargets } from '../utils/campaignRolls'
+import { useAskGm, useCampaignRolls, useCampaignTargets } from '../utils/campaignRolls'
 import { pickPart, replayDamage } from '../utils/gmAdjust'
 import { NUMBER_TO_HIT, RAPID_FIRE, actionsFor, overdrawText, rollShot, shotDamage, targetingSkills, windPenaltyFor } from '../utils/rangedRoll'
 import { DamageHand } from './DamageRoller'
@@ -71,7 +71,7 @@ export default function RangedRoller({ character, held, special = null, targetCh
   const { campaignId } = character
   const { shareShot } = useCampaignRolls(campaignId)
   const { targets, status } = useCampaignTargets(campaignId)
-  const { canType, askPenalty, givePenalty, cancelPenalty } = useAskPenalty(campaignId)
+  const { canAnswer, ask, give, cancel } = useAskGm(campaignId, 'penalty')
   const [weaponChoice, setWeaponChoice] = useState(0)
   const range = actionsFor(special?.name)
   const [actions, setActions] = useState(Math.min(range.max, Math.max(range.min, DEFAULT_ACTIONS)))
@@ -81,7 +81,7 @@ export default function RangedRoller({ character, held, special = null, targetCh
   const [attack, setAttack] = useState(null) // the last shot: { shot, target, rear, setup, rolled, progress }
 
   // Leaving the page takes the pop-up off the GM's screen
-  useEffect(() => cancelPenalty, [cancelPenalty])
+  useEffect(() => cancel, [cancel])
 
   const weapons = special?.weapons ?? held.ranged
   const slot = weapons[weaponChoice] ?? weapons[0]
@@ -106,11 +106,12 @@ export default function RangedRoller({ character, held, special = null, targetCh
     const windPenalty = windPenaltyFor(target)
     setAttack(null)
     setIsWaiting(true)
-    const penalty = await askPenalty({
+    const answer = await ask({
       character: character.name, weapon: slot.slotLabel || slot.name, target: target.name, windPenalty, skills: targetingSkills(character), special: special?.name ?? null,
     })
     setIsWaiting(false)
-    if (penalty === null) return // cancelled
+    if (!answer) return // cancelled
+    const { penalty } = answer
     const shot = rollShot({ slot, actions, special: special?.name, bonus: special?.name === RAPID_FIRE ? special.rank : 0, penalty, windPenalty })
     const setup = shot.isHit ? shotDamage({ slot, shot, target, rear, extraDamage }) : null
     update({ shot, target, rear, setup, ...(setup ? replayDamage(setup) : {}) })
@@ -172,13 +173,13 @@ export default function RangedRoller({ character, held, special = null, targetCh
 
       {isWaiting && (
         <div style={{ marginTop: 10, display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
-          {canType && (
+          {canAnswer && (
             <div>
               <div role="status" style={{ marginBottom: 6, fontSize: '.85rem', color: 'var(--gold2)' }}>If your GM tells you the penalty, type it here. 0 for none.</div>
-              <PenaltyForm label="Penalty from your GM" submitLabel="Use Penalty" onSubmit={givePenalty} />
+              <PenaltyForm label="Penalty from your GM" submitLabel="Use Penalty" onSubmit={penalty => give({ penalty })} />
             </div>
           )}
-          <button type="button" onClick={cancelPenalty} style={{ ...smallButton, color: 'var(--text2)' }}>Cancel Shot</button>
+          <button type="button" onClick={cancel} style={{ ...smallButton, color: 'var(--text2)' }}>Cancel Shot</button>
         </div>
       )}
 
