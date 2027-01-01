@@ -1,14 +1,16 @@
 // Turns a character's sheet into something an NPC can attack.
 // Pure functions: `stats` comes from calculate() and `armorTables` is data/armor.json.
-import { DEFAULT_ACTIONS, MAX_ACTIONS, MIN_ACTIONS, SHIELD_SLOT, UNARMED_SLOT, cleanSide } from './combatRoll.js'
+import { DEFAULT_ACTIONS, DESPERATE_EVASION, FEND_OFF, FEND_OFF_BONUS, MAX_ACTIONS, MIN_ACTIONS, SHIELD_SLOT, UNARMED_SLOT, cleanSide } from './combatRoll.js'
 import { LOCATIONS, cleanDamageRoll } from './damageRoll.js'
 import { STANCES, hasShield, heldWeapons, knownStances } from './equipment.js'
+import { defenseTactics } from './specialAttacks.js'
 import { blankTarget } from './targets.js'
 
 // 'auto' is what the sheet says now. Once a player has answered, main and off are slot
 // indexes (off can be null) and stance is a key of STANCES or 'none', so later changes don't count.
 export const DEFAULT_DEFENSE = {
   main: 'auto', off: 'auto', actions: DEFAULT_ACTIONS, stance: 'auto', ferocity: false, ferocityLevel: '1',
+  tactic: null, // FEND_OFF or DESPERATE_EVASION
 }
 
 const whole = (value) => Math.trunc(Number(value)) || 0
@@ -25,7 +27,7 @@ function shieldHPNow(character, armorTables) {
 // Someone who has never equipped anything gets a guess: their first weapon, and a shield if
 // they have one and a hand is free.
 // Returns { isSet (false for a guess), slots, mainIndex, offIndex, actions, stance,
-//           waveRank, windRank, ferocityLevel, levelMissing, form }
+//           waveRank, windRank, ferocityLevel, levelMissing, form, tactics (what they can use), tactic }
 export function resolveDefense(character, stats, defense) {
   const held = heldWeapons(character, stats)
   const { slots, isSet } = held
@@ -43,14 +45,19 @@ export function resolveDefense(character, stats, defense) {
   const rankOf = (key) => (wanted === key ? stances.find(known => known.key === key)?.rank ?? 0 : 0)
   const level = /^[1-9]\d{0,2}$/.test(defense.ferocityLevel) ? Number(defense.ferocityLevel) : null
 
+  const tactics = defenseTactics(character, { slots, mainIndex, offIndex })
+  const tactic = tactics.some(({ name }) => name === defense.tactic) ? defense.tactic : null
+
   return {
     isSet: isSet || defense.main !== 'auto', slots, mainIndex, offIndex, actions: defense.actions,
     stance: stances.some(({ key }) => key === wanted) ? wanted : 'none',
     waveRank: rankOf('wave'),
     windRank: rankOf('wind'),
     ferocityLevel: defense.ferocity ? level : null,
-    levelMissing: defense.ferocity && level === null,
+    levelMissing: defense.ferocity && level === null && tactic !== DESPERATE_EVASION,
     form: stats.activeForm || null,
+    tactics,
+    tactic,
   }
 }
 
@@ -79,7 +86,8 @@ export function characterTarget({ character, stats, setup, armorTables }) {
     ...blankTarget(),
     characterId: character._rowId ?? null,
     name: character.name || 'Unknown',
-    evasion: whole(usesShield ? stats.evasion : stats.evasionNoShield),
+    // Fend Off doesn't help from the rear. The damage rules keep the total to 20.
+    evasion: whole(usesShield ? stats.evasion : stats.evasionNoShield) + (setup.tactic === FEND_OFF ? FEND_OFF_BONUS : 0),
     rearEvasion: whole(stats.rearEvasion),
     windRank,
     parryBonus: canParry ? count(main.precision) : 0,
@@ -197,5 +205,5 @@ export function cleanDefendAnswer(answer) {
   if (!isWhole(actions, MIN_ACTIONS, MAX_ACTIONS) || typeof ferocity !== 'boolean') return null
   if (stance !== 'none' && !Object.hasOwn(STANCES, String(stance))) return null
   if (typeof ferocityLevel !== 'string') return null
-  return { id, declined: false, roll, defense: { main, off, actions, stance, ferocity, ferocityLevel: ferocityLevel.slice(0, 3) } }
+  return { id, declined: false, roll, defense: { main, off, actions, stance, ferocity, ferocityLevel: ferocityLevel.slice(0, 3), tactic: roll.tactic } }
 }

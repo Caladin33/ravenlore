@@ -187,7 +187,7 @@ test('checks the player\'s answer', () => {
   const setup = setupOf(shielded)
   const answer = {
     id: 'a', declined: false, roll: rollCombat(setup),
-    defense: { main: 0, off: SHIELD_SLOT, actions: 3, stance: 'none', ferocity: false, ferocityLevel: '1' },
+    defense: { main: 0, off: SHIELD_SLOT, actions: 3, stance: 'none', ferocity: false, ferocityLevel: '1', tactic: null },
   }
   const clean = cleanDefendAnswer(answer)
   assert.deepEqual([clean.id, clean.declined, clean.defense], ['a', false, answer.defense])
@@ -269,4 +269,29 @@ test('checks a hit sent to a player', () => {
   const hit = { id: 'h', character: 'Goblin', target: 'Bo', mov: 0, rear: false, hands: results, characterId: 'b' }
   assert.equal(cleanHit(hit).characterId, 'b')
   for (const bad of [null, {}, { ...hit, characterId: 4 }, { ...hit, hands: [] }, { ...hit, hands: [{ ...results[0], hpLost: 900 }] }]) assert.equal(cleanHit(bad), null)
+})
+
+// ── FEND OFF AND DESPERATE EVASION ────────────────────────────────────────────
+test('Fend Off adds 8 Evasion from the front, and only when it can be used', () => {
+  const knows = { ...shielded, selfImprovementSkills: { 'Fend Off': { rank: 1 }, 'Desperate Evasion': { rank: 1 } } }
+  const fend = { main: 0, off: SHIELD_SLOT, tactic: 'Fend Off' }
+  assert.deepEqual(setupOf(knows).tactics.map(t => t.name), ['Fend Off', 'Desperate Evasion'])
+  assert.equal(setupOf(knows).tactic, null, 'never by default')
+  assert.deepEqual([targetOf(knows, fend).evasion, targetOf(knows, fend).rearEvasion], [23, 3])
+  const aimed = (rear) => rollDamage({ slots: [{ ...sword, damageDie: '1d8' }], mainIndex: 0, target: targetOf(knows, fend), rear, roll: () => 1 }).results[0]
+  assert.deepEqual([aimed(false).evasion, aimed(true).evasion], [20, 3], '20 at most')
+
+  assert.equal(setupOf(knows, { main: 0, off: null, tactic: 'Fend Off' }).tactic, null, 'no shield in hand')
+  assert.equal(setupOf(shielded, fend).tactic, null, 'not learned')
+  assert.equal(targetOf(shielded, fend).evasion, 15)
+  assert.equal(targetOf(knows, { ...fend, tactic: 'Desperate Evasion' }).evasion, 15)
+  const evade = { ferocity: true, ferocityLevel: '', tactic: 'Desperate Evasion' }
+  assert.equal(setupOf(knows, evade).levelMissing, false, 'no roll, so no level needed')
+
+  const setup = setupOf(knows, fend)
+  const roll = rollCombat(setup)
+  assert.equal(roll.tactic, 'Fend Off')
+  const answer = { id: 'a', roll, defense: { ...DEFAULT_DEFENSE, main: 0, off: SHIELD_SLOT, stance: 'none', tactic: 'Desperate Evasion' } }
+  assert.equal(cleanDefendAnswer(answer).defense.tactic, 'Fend Off', 'the roll decides')
+  assert.deepEqual(cleanDefendAnswer({ ...answer, roll: rollCombat(setupOf(knows, evade)) }).roll.hands, [])
 })

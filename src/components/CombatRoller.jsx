@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import {
-  DEFAULT_ACTIONS, MAX_ACTIONS, MIN_ACTIONS, SHIELD_SLOT, effectiveExpertise, marginOfVictory, rollCombat,
+  DEFAULT_ACTIONS, DESPERATE_EVASION, MAX_ACTIONS, MIN_ACTIONS, SHIELD_SLOT, effectiveExpertise, fightOutcome, noRoll, rollCombat,
 } from '../utils/combatRoll'
 import { useCampaignRolls, useCampaignTargets, useNpcRoll } from '../utils/campaignRolls'
 import { rollNpcDefense } from '../utils/gmAdjust'
@@ -58,6 +58,7 @@ export function HandResult({ hand }) {
           }}>{die.value}</span>
         ))}
         <span>+ {hand.expertise} expertise</span>
+        {hand.bonus > 0 && <span>+ {hand.bonus} Fend Off</span>}
       </div>
       <div style={{ fontSize: '.8rem', color: 'var(--text3)' }}>
         Crit on: {hand.critOn === null ? '—' : `${hand.critOn}+`}
@@ -69,24 +70,24 @@ export function HandResult({ hand }) {
   )
 }
 
-// forDefender: colours it for the side being attacked, who wants a negative MoV
-export function MovBanner({ mov, winner, forDefender = false }) {
-  const good = forDefender ? -mov : mov
-  const color = good > 0 ? '#5cb85c' : good < 0 ? '#ff6b5e' : 'var(--gold2)'
+// fight: { mov, winner, isHalved } from fightOutcome(). text: who won, in words
+// forDefender: colours it for the side being attacked
+export function MovBanner({ fight: { mov, winner, isHalved }, text, forDefender = false }) {
+  const color = winner === null ? 'var(--gold2)' : winner === (forDefender ? 'defender' : 'attacker') ? '#5cb85c' : '#ff6b5e'
   return (
     <div style={{
       display: 'flex', alignItems: 'baseline', justifyContent: 'center', flexWrap: 'wrap', gap: '2px 14px',
       margin: '10px 0', padding: '8px 12px', border: `1px solid ${color}`, borderRadius: 6, color,
     }}>
       <span style={{ fontSize: '1.5rem', fontWeight: 700 }}>MoV {mov > 0 ? `+${mov}` : mov}</span>
-      <span style={{ overflowWrap: 'anywhere', minWidth: 0 }}>{mov === 0 ? 'Tie' : winner}</span>
+      <span style={{ overflowWrap: 'anywhere', minWidth: 0 }}>{winner === null ? 'Tie' : text}{isHalved && ' (halved by Fend Off)'}</span>
     </div>
   )
 }
 
 // ── ROLLER ────────────────────────────────────────────────────────────────────
 // held: the weapons and stance from heldWeapons(). ferocity: { active, level }. Both are set in the Equip area.
-// special: the special attack being made, from specialAttacks(), or null
+// special: the special attack being made, from specialAttacks(), or null. Ones that only defend have no damage roll.
 export default function CombatRoller({ character, stats, held, ferocity, special = null, targetChoice, onTargetChoice }) {
   const [actions, setActions] = useState(DEFAULT_ACTIONS - (special?.cost ?? 0))
   const [result, setResult] = useState(null)
@@ -97,7 +98,9 @@ export default function CombatRoller({ character, stats, held, ferocity, special
   const { targets, status } = useCampaignTargets(character.campaignId)
 
   const target = targetChoice.id === 'custom' ? targetChoice.custom : targets.find(t => t.id === targetChoice.id) ?? null
-  const isExtra = target !== null && targetChoice.isExtra
+  const tactic = special?.isDefense ? special.name : null
+  const evades = tactic === DESPERATE_EVASION // nobody rolls
+  const isExtra = target !== null && targetChoice.isExtra && !tactic
 
   const { slots, mainIndex, offIndex } = held
   const stance = knownStances(character).find(({ key }) => key === held.stance)
@@ -106,14 +109,15 @@ export default function CombatRoller({ character, stats, held, ferocity, special
   const level = parseLevel(ferocity.level)
   const ferocityLevel = ferocity.active ? level : null
   const levelMissing = ferocity.active && level === null
-  const canRoll = !levelMissing && !isRolling
+  const problem = evades ? (target ? '' : 'Choose who you are fighting.') : levelMissing ? 'Enter a Ferocity spell level of 1 or more.' : ''
+  const canRoll = problem === '' && !isRolling
 
   const handleRoll = async () => {
-    const rolled = rollCombat({ slots, mainIndex, offIndex, actions, waveRank, ferocityLevel })
+    const rolled = rollCombat({ slots, mainIndex, offIndex, actions, waveRank, ferocityLevel, tactic })
     // The target fights back, unless someone else is already fighting it.
     // The GM's app rolls for it. If the GM isn't there, this one does.
-    let defender = null
-    if (target?.attack && !isExtra) {
+    let defender = evades ? noRoll() : null
+    if (!evades && target?.attack && !isExtra) {
       setResult(null)
       setIsRolling(true)
       try {
@@ -123,10 +127,11 @@ export default function CombatRoller({ character, stats, held, ferocity, special
         setIsRolling(false)
       }
     }
-    const mov = defender ? marginOfVictory(rolled, defender) : null
+    const fight = defender ? fightOutcome(rolled, defender) : { mov: null, winner: null, isHalved: false }
+    const { mov } = fight
     const opposed = {
-      ...rolled, attackerId: character._rowId, targetId: target?.id, target: target?.name ?? null, isExtra, defender, mov,
-      special: special && { name: special.name, cost: special.cost },
+      ...rolled, attackerId: character._rowId, targetId: target?.id, target: target?.name ?? null, isExtra, defender, ...fight,
+      special: special && !tactic && { name: special.name, cost: special.cost },
     }
     setResult(opposed)
     // Fill in the damage roll. After a loss there is nothing to carry over.
@@ -145,7 +150,7 @@ export default function CombatRoller({ character, stats, held, ferocity, special
     : isExtra ? 'Extra attacker: type in your MoV.'
       : target && !target.attack ? `${target.name} has no attack stats, so it won't roll. Type in your MoV.` : ''
 
-  const onlyHand = offIndex === null || offIndex === mainIndex || offIndex === SHIELD_SLOT || (special?.main && special?.offhand) ? ''
+  const onlyHand = offIndex === null || offIndex === mainIndex || offIndex === SHIELD_SLOT || tactic || (special?.main && special?.offhand) ? ''
     : special?.main ? ' (main hand only)' : ' (offhand only)'
   const stanceText = !stance ? ''
     : waveRank > 0 ? (ferocity.active ? `: +${waveRank} precision (Ferocity cancels its expertise)` : `: +${waveRank} expertise and precision`)
@@ -177,16 +182,16 @@ export default function CombatRoller({ character, stats, held, ferocity, special
             {stance && <span style={{ color: 'var(--text2)', fontSize: '.85rem' }}> · {stance.name}{stanceText}</span>}
           </div>
         </div>
-        <label style={{ flex: '0 1 90px' }}>
+        {!evades && <label style={{ flex: '0 1 90px' }}>
           <span style={label}>Actions</span>
           <select value={actions} onChange={e => setActions(Number(e.target.value))} style={field}>
             {Array.from({ length: MAX_ACTIONS - MIN_ACTIONS + 1 }, (_, i) => MIN_ACTIONS + i)
               .map(n => <option key={n} value={n}>{n}</option>)}
           </select>
-        </label>
+        </label>}
       </div>
 
-      <TargetPicker targets={targets} status={status} choice={targetChoice} target={target} onChange={chooseTarget} />
+      <TargetPicker targets={targets} status={status} choice={targetChoice} target={target} onChange={chooseTarget} showExtra={!tactic} />
       </fieldset>
 
       <button onClick={handleRoll} disabled={!canRoll} style={{
@@ -195,12 +200,16 @@ export default function CombatRoller({ character, stats, held, ferocity, special
         border: `1px solid ${canRoll ? 'var(--gold)' : 'var(--border)'}`,
         color: canRoll ? 'var(--gold2)' : 'var(--text3)',
         cursor: canRoll ? 'pointer' : 'not-allowed',
-      }}>{isRolling ? 'Rolling…' : 'Roll Combat'}</button>
-      {levelMissing && (
-        <div style={{ marginTop: 6, fontSize: '.8rem', color: '#c94a4a' }}>Enter a Ferocity spell level of 1 or more.</div>
-      )}
+      }}>{isRolling ? 'Rolling…' : evades ? 'Use Desperate Evasion' : 'Roll Combat'}</button>
+      {problem && <div style={{ marginTop: 6, fontSize: '.8rem', color: evades ? 'var(--text3)' : '#c94a4a' }}>{problem}</div>}
 
-      {result && (
+      {result && evades && (
+        <div aria-live="polite" style={{ marginTop: 14 }}>
+          <div style={{ fontSize: '.85rem', color: 'var(--text2)' }}>You use Desperate Evasion, so nobody rolls.</div>
+          <MovBanner fight={result} text={`${result.target} wins`} />
+        </div>
+      )}
+      {result && !evades && (
         <div aria-live="polite" style={{ marginTop: 14 }}>
           <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap', marginBottom: 8, fontSize: '.85rem', color: 'var(--text2)' }}>
             <span>Actions spent: {result.actions}{result.special?.cost > 0 && `, plus ${result.special.cost} for ${result.special.name}`}</span>
@@ -212,7 +221,7 @@ export default function CombatRoller({ character, stats, held, ferocity, special
           </div>
           {result.defender && (
             <>
-              <MovBanner mov={result.mov} winner={result.mov > 0 ? 'You win' : `${result.target} wins`} />
+              <MovBanner fight={result} text={result.winner === 'attacker' ? 'You win' : `${result.target} wins`} />
               {pushText(result.special?.name, result.mov) && (
                 <div style={{ marginBottom: 8, color: 'var(--gold2)', overflowWrap: 'anywhere' }}>{result.target} is {pushText(result.special.name, result.mov)}.</div>
               )}
@@ -227,9 +236,11 @@ export default function CombatRoller({ character, stats, held, ferocity, special
         </div>
       )}
 
+      {tactic ? <div style={{ marginTop: 12, fontSize: '.85rem', color: 'var(--text3)' }}>{tactic} has no damage roll.</div> : (
       <DamageRoller character={character} stats={stats} target={target} note={damageNote} slots={slots} mainIndex={mainIndex} offIndex={offIndex}
         waveRank={waveRank} stoneRank={stoneRank} ferocityLevel={ferocityLevel} levelMissing={levelMissing}
         special={hit.lostBy > 0 ? null : special} hit={hit} onHitChange={change => setHit({ ...hit, ...change })} />
+      )}
     </div>
   )
 }

@@ -1,4 +1,4 @@
-import { MAX_ACTIONS, MIN_ACTIONS } from '../utils/combatRoll'
+import { DESPERATE_EVASION, MAX_ACTIONS, MIN_ACTIONS } from '../utils/combatRoll'
 import { defenseText } from '../utils/characterTarget'
 
 const label = {
@@ -18,7 +18,7 @@ const checkRow = {
 // isShot: leaves out what makes no difference to a shot (actions and Ferocity)
 // setsFerocity: for the GM, because Ferocity is kept only on the player's device
 export default function DefenseForm({ defense, setup, onChange, isShot = false, setsFerocity = false }) {
-  const { isSet, levelMissing, ferocityLevel } = setup
+  const { isSet, levelMissing, ferocityLevel, tactics, tactic } = setup
   const change = (changes) => onChange({ ...defense, ...changes })
 
   return (
@@ -31,7 +31,16 @@ export default function DefenseForm({ defense, setup, onChange, isShot = false, 
           {!isSet && <span style={{ color: 'var(--text3)', fontSize: '.8rem' }}> (a guess: nothing is equipped)</span>}
         </div>
       </div>
-      {!isShot && (
+      {!isShot && tactics.length > 0 && (
+        <label style={{ flex: '1 1 150px' }}>
+          <span style={label}>Special Attack</span>
+          <select value={tactic ?? ''} onChange={e => change({ tactic: e.target.value || null })} style={field}>
+            <option value="">None</option>
+            {tactics.map(({ name }) => <option key={name} value={name}>{name}</option>)}
+          </select>
+        </label>
+      )}
+      {!isShot && tactic !== DESPERATE_EVASION && (
         <label style={{ flex: '0 1 80px' }}>
           <span style={label}>Actions</span>
           <select value={defense.actions} onChange={e => change({ actions: Number(e.target.value) })} style={field}>
@@ -53,6 +62,9 @@ export default function DefenseForm({ defense, setup, onChange, isShot = false, 
             onChange={e => change({ ferocityLevel: e.target.value })}
             style={{ ...field, width: 70, padding: '5px 8px', ...(levelMissing ? { border: '1px solid #c94a4a' } : {}) }} />
         </label>
+      )}
+      {!isShot && tactic && (
+        <div role="status" style={{ flex: '1 1 100%', fontSize: '.82rem', color: 'var(--text2)' }}>{tactic}: {tactics.find(({ name }) => name === tactic).summary}.</div>
       )}
     </div>
   )

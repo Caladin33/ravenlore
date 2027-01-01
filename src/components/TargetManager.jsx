@@ -57,9 +57,9 @@ function attackSummary({ attack }) {
 function lastWin(npc, rolls, opponents) {
   const roll = rolls.find(r => r.kind === 'combat' && r.defender && r.targetId === npc.id)
   const opponent = roll && opponents.find(o => o.id === roll.attackerId)
-  if (!opponent || roll.mov >= 0) return null
+  if (!opponent || roll.winner !== 'defender') return null
   const crits = (name) => (roll.defender.hands.some(h => h.hand === name && h.isCrit) ? '1' : '0')
-  return { rollId: roll.id, opponentId: opponent.id, name: opponent.name, mov: -roll.mov, main: crits('main'), offhand: crits('offhand') }
+  return { rollId: roll.id, opponentId: opponent.id, name: opponent.name, mov: -roll.mov, main: crits('main'), offhand: crits('offhand'), tactic: roll.tactic }
 }
 
 // The GM's targets for one campaign

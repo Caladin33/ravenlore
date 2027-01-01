@@ -1,8 +1,11 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { SHIELD_SLOT, UNARMED_SLOT, cleanCombatRoll, rollCombat } from './combatRoll.js'
+import {
+  DESPERATE_EVASION, FEND_OFF, SHIELD_SLOT, UNARMED_SLOT, cleanCombatRoll, cleanSide, fightOutcome, marginOfVictory, noRoll, rollCombat,
+} from './combatRoll.js'
 import { LOCATIONS, chooseLocation, cleanDamageRoll, damageText, outcomeLines, resolveDamage, rollDamage } from './damageRoll.js'
-import { pushText, specialAttacks } from './specialAttacks.js'
+import { cleanNpcAnswer, cleanNpcAsk, limitMargin } from './gmAdjust.js'
+import { defenseTactics, pushText, specialAttacks } from './specialAttacks.js'
 
 const weapon = (name, weaponClass, mark = 'none') => ({
   name, slotLabel: name, weaponClass, mark, combatDie: 'd10', damageDie: '1d8', expertise: 5, damage: 2, precision: 4,
@@ -159,4 +162,104 @@ test('the combat roll carries the attack\'s name and cost', () => {
   assert.equal(cleanCombatRoll(roll).special, null)
   assert.deepEqual(cleanCombatRoll({ ...roll, special: { name: 'Heavy Blow', cost: 1, extra: 1 } }).special, { name: 'Heavy Blow', cost: 1 })
   for (const special of [{ name: 'Heavy Blow', cost: 9 }, { name: '', cost: 1 }, { name: {}, cost: 1 }, 'x']) assert.equal(cleanCombatRoll({ ...roll, special }).special, null)
+})
+
+// ── FEND OFF AND DESPERATE EVASION ────────────────────────────────────────────
+const DEFENDERS = { [FEND_OFF]: 1, [DESPERATE_EVASION]: 1 }
+const spear = weapon('Spear', 'Long')
+const side = (natural, tactic = null) =>
+  rollCombat({ ...hold({ ...sword, expertise: 0 }), actions: 1, tactic, roll: () => natural })
+const at = (total, tactic = null) => ({ tactic, hands: [{ total }] })
+
+test('Fend Off needs a Long weapon or a shield, and Desperate Evasion needs nothing', () => {
+  const can = (held) => names(held, fighter(DEFENDERS))
+  for (const held of [hold(spear), hold(spear, 'both'), hold(dagger, spear), hold(sword, 'shield'), hold('shield'), hold(null, 'shield'), hold(weapon('Polearm', 'Awkward, Long'), 'both')]) {
+    assert.deepEqual(can(held), [FEND_OFF, DESPERATE_EVASION])
+    assert.deepEqual(defenseTactics(fighter(DEFENDERS), held).map(t => t.name), [FEND_OFF, DESPERATE_EVASION])
+  }
+  for (const held of [hold(sword), hold(null), hold(dagger, sword), hold(sword, 'both')]) assert.deepEqual(can(held), [DESPERATE_EVASION])
+  assert.deepEqual(can(hold(null, null, false)), [DESPERATE_EVASION], 'holding a bow')
+  assert.deepEqual(defenseTactics(fighter(RANKS), hold(spear)), [], 'attacks are never offered when defending')
+  const learned = { selfImprovementSkills: { [FEND_OFF]: { rank: 1 }, [DESPERATE_EVASION]: { rank: 0 } } }
+  assert.deepEqual(names(hold(spear), learned), [FEND_OFF], 'where the sheet saves these skills')
+})
+
+test('Fend Off adds 8 to each hand, whatever the dice or Ferocity, and never helps to crit', () => {
+  for (const ferocityLevel of [null, 4]) {
+    const rolled = (tactic) => rollCombat({ ...hold(sword, dagger), actions: 2, ferocityLevel, tactic, roll: () => 9 })
+    const plain = rolled(null)
+    const fended = rolled(FEND_OFF)
+    assert.deepEqual(fended.hands.map(h => h.total), plain.hands.map(h => h.total + 8))
+    assert.deepEqual(fended.hands.map(h => [h.isCrit, h.critOn, h.expertise]), plain.hands.map(h => [h.isCrit, h.critOn, h.expertise]))
+    assert.equal(fended.hands[0].isCrit, false, '18 + 8 would reach 20')
+  }
+  const crit = rollCombat({ ...hold(sword), actions: 2, tactic: FEND_OFF, roll: () => 10 })
+  assert.equal(crit.hands[0].isCrit, true, 'a real crit still counts')
+})
+
+test('a loss is halved and rounded down for whoever used Fend Off, and a win never is', () => {
+  for (let margin = -30; margin <= 30; margin++) {
+    const plain = fightOutcome(at(50 + margin), at(50))
+    assert.deepEqual(plain, { mov: margin, winner: margin > 0 ? 'attacker' : margin < 0 ? 'defender' : null, isHalved: false })
+    const size = Math.floor(Math.abs(margin) / 2)
+    const defended = fightOutcome(at(50 + margin), at(50, FEND_OFF))
+    assert.deepEqual(defended, margin > 0 ? { mov: size, winner: 'attacker', isHalved: true } : plain)
+    const attacked = fightOutcome(at(50 + margin, FEND_OFF), at(50))
+    assert.deepEqual(attacked, margin < 0 ? { mov: size === 0 ? 0 : -size, winner: 'defender', isHalved: true } : plain)
+  }
+  assert.ok(Object.is(marginOfVictory(at(49, FEND_OFF), at(50)), 0), 'not minus zero')
+})
+
+test('Desperate Evasion: nobody rolls, and they lose by 3', () => {
+  const evades = rollCombat({ ...hold(null), tactic: DESPERATE_EVASION, roll: () => assert.fail('it rolled') })
+  assert.deepEqual(evades, { ...noRoll(), tactic: DESPERATE_EVASION })
+  assert.deepEqual(fightOutcome(evades, noRoll()), { mov: -3, winner: 'defender', isHalved: false })
+  assert.deepEqual(fightOutcome(noRoll(), evades), { mov: 3, winner: 'attacker', isHalved: false })
+})
+
+test('the GM\'s limit still holds against Fend Off', () => {
+  const npc = (natural) => rollCombat({ ...hold({ ...sword, expertise: 40 }), actions: 4, roll: () => natural })
+  for (const tactic of [null, FEND_OFF]) {
+    for (const limit of [0, 1, 2, 5, 10, 20]) {
+      const seen = new Set()
+      for (let i = 0; i < 400; i++) {
+        const opponent = rollCombat({ ...hold({ ...sword, expertise: 5 + (i % 40) }), actions: 3, tactic })
+        const rolled = npc(5 + (i % 6))
+        const limited = limitMargin(rolled, opponent, limit)
+        const lowest = 42 // expertise + two 1s
+        const mov = marginOfVictory(limited, opponent)
+        assert.ok(mov <= limit || limited.hands[0].total === lowest, `${mov} is over ${limit}`)
+        if (marginOfVictory(rolled, opponent) <= limit) assert.equal(limited.hands[0], rolled.hands[0])
+        else if (mov <= limit) seen.add(mov)
+      }
+      if (limit === 5) assert.ok(seen.size > 2, 'the margin varies')
+    }
+  }
+})
+
+test('shared rolls keep the tactic, and work out its effect instead of trusting it', () => {
+  const base = { id: 'a', character: 'Kara', target: 'Wolf' }
+  const wolf = side(10)
+  const clean = cleanCombatRoll({ ...base, ...wolf, defender: { ...side(3, FEND_OFF) } })
+  assert.deepEqual([clean.mov, clean.winner, clean.defender.tactic, clean.defender.hands[0].total, clean.defender.hands[0].bonus], [-1, 'defender', FEND_OFF, 11, 8])
+  const close = cleanCombatRoll({ ...base, ...side(1, FEND_OFF), defender: side(10) })
+  assert.deepEqual([close.mov, close.winner, close.isHalved], [0, 'defender', true])
+
+  const cheat = structuredClone(wolf)
+  cheat.hands[0].bonus = 90
+  cheat.hands[0].total = 100
+  cheat.tactic = 'Always Win'
+  assert.deepEqual([cleanSide(cheat).tactic, cleanSide(cheat).hands[0].total, cleanSide(cheat).hands[0].bonus], [null, 10, 0])
+
+  const evades = { ...noRoll(), tactic: DESPERATE_EVASION }
+  const evaded = cleanCombatRoll({ ...base, ...wolf, defender: evades })
+  assert.deepEqual([evaded.mov, evaded.winner, evaded.hands, evaded.defender.hands], [3, 'attacker', [], []], 'no roll is shown for the other side')
+  const fled = cleanCombatRoll({ ...base, ...evades, defender: wolf })
+  assert.deepEqual([fled.mov, fled.winner, fled.defender], [-3, 'defender', noRoll()])
+  assert.deepEqual(cleanCombatRoll(JSON.parse(JSON.stringify(fled))), fled)
+  assert.equal(cleanCombatRoll({ ...base, target: null, ...evades }), null)
+  assert.equal(cleanCombatRoll({ ...base, ...noRoll(), defender: wolf }), null, 'nobody else can skip a roll')
+  assert.equal(cleanNpcAsk({ id: 'a', npcId: 'n', attacker: evades }), null)
+  assert.equal(cleanNpcAnswer({ id: 'a', defender: evades }), null)
+  assert.equal(cleanNpcAsk({ id: 'a', npcId: 'n', attacker: side(3, FEND_OFF) }).attacker.tactic, FEND_OFF)
 })

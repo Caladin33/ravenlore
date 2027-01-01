@@ -26,7 +26,7 @@ function FeedHand({ hand }) {
       <span style={{ minWidth: 0, overflowWrap: 'anywhere' }}>
         {hand.label}{hand.hand === 'offhand' ? ' (offhand)' : ''}
         <span style={{ color: 'var(--text3)', fontSize: '.78rem' }}>
-          {' '}{hand.combatDie}: {kept.join(' + ') || '0'} + {hand.expertise}
+          {' '}{hand.combatDie}: {kept.join(' + ') || '0'} + {hand.expertise}{hand.bonus > 0 && ` + ${hand.bonus}`}
         </span>
       </span>
       <span style={{ flexShrink: 0, color: 'var(--gold2)', fontWeight: 600 }}>
@@ -57,17 +57,22 @@ function FeedShot({ shot }) {
   )
 }
 
+// " · 3 actions · Fend Off", with no actions if they didn't roll
+const actionsText = ({ actions, hands, tactic }) => [
+  hands.length > 0 && `${actions} action${actions === 1 ? '' : 's'}`, tactic ?? (hands.length === 0 && 'no roll'),
+].filter(Boolean).map(text => ` · ${text}`).join('')
+
 // The target's side of an opposed roll, then who won
 function FeedDefender({ roll }) {
-  const { defender, target, mov, character } = roll
+  const { defender, target, mov, winner, isHalved, character } = roll
   return (
     <>
       <div style={{ marginTop: 3, fontSize: '.75rem', color: 'var(--text3)', overflowWrap: 'anywhere' }}>
-        {target} · {defender.actions} action{defender.actions === 1 ? '' : 's'}
+        {target}{actionsText(defender)}
       </div>
       {defender.hands.map(hand => <FeedHand key={hand.hand} hand={hand} />)}
-      <div style={{ marginTop: 3, fontWeight: 700, overflowWrap: 'anywhere', color: mov > 0 ? '#5cb85c' : mov < 0 ? '#ff6b5e' : 'var(--gold2)' }}>
-        MoV {mov > 0 ? `+${mov}` : mov} · {mov === 0 ? 'Tie' : `${mov > 0 ? character : target} wins`}
+      <div style={{ marginTop: 3, fontWeight: 700, overflowWrap: 'anywhere', color: winner === 'attacker' ? '#5cb85c' : winner === 'defender' ? '#ff6b5e' : 'var(--gold2)' }}>
+        MoV {mov > 0 ? `+${mov}` : mov} · {winner === null ? 'Tie' : `${winner === 'attacker' ? character : target} wins`}{isHalved && ' (halved)'}
       </div>
       {pushText(roll.special?.name, mov) && <div style={{ color: 'var(--gold2)', overflowWrap: 'anywhere' }}>{target} is {pushText(roll.special.name, mov)}</div>}
     </>
@@ -131,7 +136,7 @@ export default function RollFeed({ campaignId, title = 'Campaign Rolls' }) {
                     <>
                       {roll.target && <span style={{ overflowWrap: 'anywhere' }}>vs {roll.target}{roll.isExtra ? ' (extra attacker)' : ''}</span>}
                       <span>
-                        {roll.actions} action{roll.actions === 1 ? '' : 's'}
+                        {actionsText(roll).slice(3)}
                         {roll.special && (roll.special.cost > 0 ? `, plus ${roll.special.cost} for ${roll.special.name}` : ` · ${roll.special.name}`)}
                       </span>
                       {roll.waveBonus > 0 && <span>Wave +{roll.waveBonus}</span>}
