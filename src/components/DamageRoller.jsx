@@ -3,6 +3,7 @@ import { SHIELD_SLOT } from '../utils/combatRoll'
 import { LOCATIONS, carriedOver, damageText, locationText, outcomeLines, parseDamage } from '../utils/damageRoll'
 import { pickD20, pickPart, replayDamage, targetingChoices } from '../utils/gmAdjust'
 import { useCampaignRolls } from '../utils/campaignRolls'
+import { pushText } from '../utils/specialAttacks'
 
 // ── STYLES ────────────────────────────────────────────────────────────────────
 const label = {
@@ -105,13 +106,14 @@ function missingDamage(slot) {
 
 // The target, weapons, stance and Ferocity come from the combat roller above it.
 // hit: { mov, main, offhand } as typed, filled in by the last combat roll
+// special: a special attack that changes the damage, from specialAttacks(), or null
 // prepareTarget: optional. Runs when Roll Damage is pressed and returns the target to
 //   use, or null to stop. For targets that must be loaded again first.
 // onFinished: optional. Gets each finished roll: { target, characterId, mov, rear, hands }
 // checkFirst: optional, for the GM. Finished rolls wait for Share, and the GM can choose where they land.
 // note: something the player should know about the MoV, or ''
 export default function DamageRoller({
-  character, stats, target, prepareTarget, onFinished, checkFirst = false, note, slots, mainIndex, offIndex, waveRank, stoneRank, ferocityLevel, levelMissing, hit, onHitChange,
+  character, stats, target, prepareTarget, onFinished, checkFirst = false, note, slots, mainIndex, offIndex, waveRank, stoneRank, ferocityLevel, levelMissing, special = null, hit, onHitChange,
 }) {
   const { shareDamage } = useCampaignRolls(character.campaignId)
   const [rear, setRear] = useState(false)
@@ -145,7 +147,7 @@ export default function DamageRoller({
     const replayed = replayDamage(setup, next.rolled)
     setAttack({ ...next, ...replayed })
     if (replayed.progress.waiting || isHeld) return
-    const result = { target: setup.target.name, mov: setup.mov, rear: setup.rear, hands: replayed.progress.results }
+    const result = { target: setup.target.name, mov: setup.mov, rear: setup.rear, special: setup.special?.name ?? null, hands: replayed.progress.results }
     shareDamage(character.name, result)
     onFinished?.({ ...result, characterId: setup.target.characterId ?? null })
   }
@@ -158,7 +160,7 @@ export default function DamageRoller({
       if (!against) return
     }
     const setup = {
-      slots, mainIndex, offIndex, target: against, mov, mainCrits, offCrits, rear, waveRank, stoneRank, extraDamage, ferocityLevel,
+      slots, mainIndex, offIndex, target: against, mov, mainCrits, offCrits, rear, waveRank, stoneRank, extraDamage, ferocityLevel, special,
       hasBackstab: (parseInt(character.martialSkills?.Backstab?.rank) || 0) > 0,
       damageBonus: stats.damageBonus,
       hasCommittedStrikes: stats.committedStrikesRank > 0,
@@ -200,7 +202,8 @@ export default function DamageRoller({
       {attack && (
         <div aria-live="polite" style={{ marginTop: 14 }}>
           <div style={{ marginBottom: 8, fontSize: '.85rem', color: 'var(--text2)', overflowWrap: 'anywhere' }}>
-            Against {attack.setup.target.name}{attack.setup.rear ? ', from the rear' : ''} · MoV {attack.setup.mov}
+            Against {attack.setup.target.name}{attack.setup.rear ? ', from the rear' : ''} · MoV {attack.setup.mov}{attack.setup.special && ` · ${attack.setup.special.name}`}
+            {pushText(attack.setup.special?.name, attack.setup.mov) && `: ${pushText(attack.setup.special.name, attack.setup.mov)}`}
           </div>
           <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
             {attack.progress.results.map((hand, i) => (

@@ -587,6 +587,7 @@ const platePerLoc = {}
     return {
       name: weapon.name,
       twoHanded: isTwoHanded,
+      mark: slot.mark?.toLowerCase() || 'none',
       weaponClass: weapon.weaponClass,
       combatDie,
       damageDie,

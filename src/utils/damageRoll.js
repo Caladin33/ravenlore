@@ -80,11 +80,14 @@ export function locate(targeting) {
 }
 
 // Rolls targeting and damage for one hand. Nothing is taken off the target yet.
-export function rollTargeting({ hand, slot, crits, committed = 0, attack, target, roll = rollDie }) {
+// special: a special attack made with this hand, or null: { name, and any of
+//   damage, precision (bonuses), noPrecision, doubleShield (true) }
+export function rollTargeting({ hand, slot, crits, committed = 0, special = null, attack, target, roll = rollDie }) {
   const { mov, rear, hasBackstab, waveRank, stoneRank, extraDamage, ferocity } = attack
   const critsFromRear = rearCrits(rear, hasBackstab, slot.name)
 
-  const fullPrecision = slot.precision + movBonus(slot.movPrecisionRate, mov) + waveRank
+  const fullPrecision = special?.noPrecision ? 0
+    : slot.precision + movBonus(slot.movPrecisionRate, mov) + waveRank + (special?.precision ?? 0)
   const fullEvasion = (rear ? target.rearEvasion : target.evasion + target.parryBonus) + target.windRank
   const precision = Math.min(MAX_PRECISION, fullPrecision)
   const evasion = Math.min(MAX_EVASION, fullEvasion)
@@ -104,12 +107,13 @@ export function rollTargeting({ hand, slot, crits, committed = 0, attack, target
     stone: stoneRank,
     extra: extraDamage,
     committed,
+    special: special?.damage ?? 0,
     ferocity,
     crits: critCount * slot.critDamage,
   }
   const diceTotal = dice.reduce((sum, value) => sum + value, 0)
   const total = diceTotal + damage.weapon + damage.mov + damage.stone + damage.extra
-    + damage.committed + damage.ferocity + damage.crits
+    + damage.committed + damage.special + damage.ferocity + damage.crits
 
   return {
     hand,
@@ -125,17 +129,24 @@ export function rollTargeting({ hand, slot, crits, committed = 0, attack, target
     damage: { ...damage, total: Math.max(0, total) },
     bypass: slot.armorBypass + movBonus(slot.movBypassRate, mov),
     breaches: slot.breaches,
+    special: special?.name ?? null,
+    doubleShield: special?.doubleShield === true,
   }
 }
+
+// The damage it takes to remove this much shield HP
+const shieldCost = (shieldLost, doubleShield) => (doubleShield ? Math.ceil(shieldLost / 2) : shieldLost)
 
 // ── TAKING DAMAGE ─────────────────────────────────────────────────────────────
 
 // Order: shield -> barrier -> armor -> natural AR -> temp HP -> HP.
+// doubleShield: damage past the shield's AR counts twice against its HP. Only what it
+//   took to break the shield is used up, so the rest carries on at normal strength.
 // `target` is never changed; `remaining` is a copy with this hit taken off.
 //
 // outcome: 'evaded' | 'shieldUndamaged' | 'shieldDamaged' | 'barrierAbsorbed'
 //        | 'noDamage' | 'tempAbsorbed' | 'hit'
-export function resolveDamage({ damage, place, bypass = 0, breaches = 0, target }) {
+export function resolveDamage({ damage, place, bypass = 0, breaches = 0, doubleShield = false, target }) {
   const remaining = { ...target, breaches: { ...target.breaches } }
   const result = {
     outcome: 'evaded', location: null, shieldLost: 0, shieldBroken: false, barrierLost: 0,
@@ -152,13 +163,13 @@ export function resolveDamage({ damage, place, bypass = 0, breaches = 0, target 
     if (target.shieldHP <= 0) return finish('evaded')
     const shieldDamage = left - target.shieldAR
     if (shieldDamage <= 0) return finish('shieldUndamaged')
-    result.shieldLost = Math.min(shieldDamage, target.shieldHP)
+    result.shieldLost = Math.min(shieldDamage * (doubleShield ? 2 : 1), target.shieldHP)
     remaining.shieldHP = target.shieldHP - result.shieldLost
     if (remaining.shieldHP > 0) return finish('shieldDamaged')
     // Broken: whatever is left carries on into the torso
     result.shieldBroken = true
     result.location = 'torso'
-    left = shieldDamage - target.shieldHP
+    left = shieldDamage - shieldCost(target.shieldHP, doubleShield)
   }
   if (!Object.hasOwn(LOCATIONS, result.location)) throw new RangeError(`Unknown body part: ${place}`)
 
@@ -193,7 +204,8 @@ export function resolveDamage({ damage, place, bypass = 0, breaches = 0, target 
 
 function finishHand(progress, rolled, place) {
   const { remaining, ...resolution } = resolveDamage({
-    damage: rolled.damage.total, place, bypass: rolled.bypass, breaches: rolled.breaches, target: progress.target,
+    damage: rolled.damage.total, place, bypass: rolled.bypass, breaches: rolled.breaches,
+    doubleShield: rolled.doubleShield, target: progress.target,
   })
   return {
     ...progress,
@@ -218,6 +230,8 @@ function advance(progress, roll) {
 }
 
 // slots, mainIndex and offIndex work as in rollCombat().
+// special: a special attack, or null: { name, main, offhand }, where each hand is null or
+//   what rollTargeting() takes
 // Returns { results, waiting, target, ... }:
 //   results  finished hands, offhand first
 //   waiting  a hand that hit "Anywhere": call chooseLocation() to carry on
@@ -225,7 +239,7 @@ function advance(progress, roll) {
 export function rollDamage({
   slots, mainIndex, offIndex = null, target, mov = 0, mainCrits = 0, offCrits = 0,
   rear = false, hasBackstab = false, waveRank = 0, stoneRank = 0, extraDamage = 0,
-  damageBonus = 0, hasCommittedStrikes = false, ferocityLevel = null, hasForm = false, roll = rollDie,
+  damageBonus = 0, hasCommittedStrikes = false, ferocityLevel = null, hasForm = false, special = null, roll = rollDie,
 }) {
   const main = slots[mainIndex]
   if (!main || main.error) throw new Error('Choose a main hand weapon')
@@ -237,10 +251,11 @@ export function rollDamage({
 
   // Same rule as the combat roll: two-handed and shield offhands don't attack
   const off = offIndex === null || offIndex === mainIndex || offIndex === SHIELD_SLOT ? null : slots[offIndex]
+  const specialFor = (hand) => (special?.[hand] ? { ...special[hand], name: special.name } : null)
   const queue = []
-  if (off && !off.error) queue.push({ hand: 'offhand', slot: off, crits: offCrits })
+  if (off && !off.error) queue.push({ hand: 'offhand', slot: off, crits: offCrits, special: specialFor('offhand') })
   queue.push({
-    hand: 'main', slot: main, crits: mainCrits,
+    hand: 'main', slot: main, crits: mainCrits, special: specialFor('main'),
     committed: committedStrikesBonus({ slot: main, mainIndex, offIndex, hasSkill: hasCommittedStrikes, damageBonus }),
   })
 
@@ -263,10 +278,10 @@ const signed = (value) => (value < 0 ? `- ${-value}` : `+ ${value}`)
 
 // "2d8 (3 + 6) + 4 weapon + 16 from 1 crit"
 // marginName: what the bonus for winning well is called, 'MoV' or 'Hit Surplus'
-export function damageText({ damage, crits }, marginName = 'MoV') {
+export function damageText({ damage, crits, special }, marginName = 'MoV') {
   const parts = [
     [damage.weapon, 'weapon'], [damage.mov, marginName], [damage.stone, 'Stone Stance'], [damage.extra, 'extra'],
-    [damage.committed, 'Committed Strikes'], [damage.ferocity, 'Ferocity'],
+    [damage.committed, 'Committed Strikes'], [damage.special, special], [damage.ferocity, 'Ferocity'],
     [damage.crits, `from ${crits.total} crit${crits.total === 1 ? '' : 's'}`],
   ]
   const added = parts.filter(([value]) => value !== 0).map(([value, name]) => ` ${signed(value)} ${name}`)
@@ -291,7 +306,7 @@ export function outcomeLines(hand, targetName) {
     return lines
   }
   if (hand.outcome === 'shieldUndamaged') add('none', 'Hits the shield. No damage to it.')
-  if (hand.shieldLost > 0) add('info', `Shield loses ${hand.shieldLost} HP${hand.shieldBroken ? ' and breaks' : ''}`)
+  if (hand.shieldLost > 0) add('info', `Shield loses ${hand.shieldLost} HP${hand.shieldBroken ? ' and breaks' : ''}${hand.doubleShield ? ' (double damage)' : ''}`)
   if (hand.barrierLost > 0) add('info', `Barrier loses ${hand.barrierLost} HP`)
   if (hand.effectiveAR !== null) {
     add('info', `Against AR ${hand.effectiveAR}${hand.naturalAR > 0 ? `, Natural AR ${hand.naturalAR}` : ''}`)
@@ -321,7 +336,7 @@ export function carriedOver(offhand, main) {
 // Totals and locations are worked out again rather than trusted.
 
 const OUTCOMES = ['evaded', 'shieldUndamaged', 'shieldDamaged', 'barrierAbsorbed', 'noDamage', 'tempAbsorbed', 'hit']
-const DAMAGE_PARTS = ['weapon', 'mov', 'stone', 'extra', 'committed', 'ferocity', 'crits']
+const DAMAGE_PARTS = ['weapon', 'mov', 'stone', 'extra', 'committed', 'special', 'ferocity', 'crits']
 const LOSSES = ['shieldLost', 'barrierLost', 'tempLost', 'hpLost', 'breachesCaused']
 
 const isInt = (value) => Number.isInteger(value) && Math.abs(value) < 100000
@@ -348,7 +363,8 @@ function cleanDamageHand(hand) {
   if (!locationFits || !OUTCOMES.includes(outcome) || (place === 'evaded') > (outcome === 'evaded')) return null
 
   if (!LOSSES.every(key => isCount(hand[key])) || typeof hand.shieldBroken !== 'boolean') return null
-  if (hand.shieldLost + hand.barrierLost + hand.tempLost + hand.hpLost > total) return null
+  const doubleShield = hand.doubleShield === true
+  if (shieldCost(hand.shieldLost, doubleShield) + hand.barrierLost + hand.tempLost + hand.hpLost > total) return null
   if ((hand.hpLost > 0 || hand.breachesCaused > 0) && !isPart) return null
   const armorOk = hand.effectiveAR === null ? hand.naturalAR === null : isPart && isCount(hand.effectiveAR) && isCount(hand.naturalAR)
   if (!armorOk) return null
@@ -364,12 +380,14 @@ function cleanDamageHand(hand) {
     },
     ...Object.fromEntries(LOSSES.map(key => [key, hand[key]])),
     shieldBroken: hand.shieldBroken,
+    special: cleanText(hand.special, 40) || null,
+    doubleShield,
     effectiveAR: hand.effectiveAR,
     naturalAR: hand.naturalAR,
   }
 }
 
-// { id, character, target (a name), mov, rear, hands }, or null if anything is wrong
+// { id, character, target (a name), mov, rear, hands, special (a special attack's name, or null) }, or null if anything is wrong
 export function cleanDamageRoll(roll) {
   const id = cleanText(roll?.id, 64)
   if (!id || !isCount(roll.mov) || typeof roll.rear !== 'boolean' || !Array.isArray(roll.hands)) return null
@@ -384,6 +402,7 @@ export function cleanDamageRoll(roll) {
     target: cleanText(roll.target, 60) || 'Target',
     mov: roll.mov,
     rear: roll.rear,
+    special: cleanText(roll.special, 40) || null,
     hands,
   }
 }

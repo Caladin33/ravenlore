@@ -162,7 +162,8 @@ export function cleanSide(side) {
 // The attacker's roll, plus: id, character, attackerId, target (a name, or null),
 // targetId (the ids are a character's or an NPC's, or null), isExtra (an
 // extra attacker, so the target didn't roll) and defender (the target's roll, or
-// null). Adds mov when there is a defender. Returns null if anything is wrong.
+// null), and special ({ name, cost } for a special attack, or null).
+// Adds mov when there is a defender. Returns null if anything is wrong.
 export function cleanCombatRoll(roll) {
   const id = cleanText(roll?.id, 64)
   const attacker = cleanSide(roll)
@@ -170,6 +171,7 @@ export function cleanCombatRoll(roll) {
   const target = cleanText(roll.target, 60) || null
   const defender = roll.defender ? cleanSide(roll.defender) : null
   if (roll.defender && (!defender || !target)) return null
+  const specialName = cleanText(roll.special?.name, 40)
   return {
     id,
     kind: 'combat',
@@ -178,6 +180,7 @@ export function cleanCombatRoll(roll) {
     ...attacker,
     target,
     targetId: target === null ? null : cleanText(roll.targetId, 64) || null,
+    special: specialName && isWhole(roll.special.cost, 0, MAX_ACTIONS) ? { name: specialName, cost: roll.special.cost } : null,
     isExtra: target !== null && !defender && roll.isExtra === true,
     defender,
     mov: defender ? marginOfVictory(attacker, defender) : null,

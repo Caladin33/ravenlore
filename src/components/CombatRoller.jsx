@@ -1,11 +1,12 @@
 import { useState } from 'react'
 import {
-  DEFAULT_ACTIONS, MAX_ACTIONS, MIN_ACTIONS, effectiveExpertise, marginOfVictory, rollCombat,
+  DEFAULT_ACTIONS, MAX_ACTIONS, MIN_ACTIONS, SHIELD_SLOT, effectiveExpertise, marginOfVictory, rollCombat,
 } from '../utils/combatRoll'
 import { useCampaignRolls, useCampaignTargets, useNpcRoll } from '../utils/campaignRolls'
 import { rollNpcDefense } from '../utils/gmAdjust'
 import { defenseText } from '../utils/characterTarget'
 import { knownStances } from '../utils/equipment'
+import { pushText } from '../utils/specialAttacks'
 import DamageRoller from './DamageRoller'
 import TargetPicker from './TargetPicker'
 
@@ -85,8 +86,9 @@ export function MovBanner({ mov, winner, forDefender = false }) {
 
 // ── ROLLER ────────────────────────────────────────────────────────────────────
 // held: the weapons and stance from heldWeapons(). ferocity: { active, level }. Both are set in the Equip area.
-export default function CombatRoller({ character, stats, held, ferocity, targetChoice, onTargetChoice }) {
-  const [actions, setActions] = useState(DEFAULT_ACTIONS)
+// special: the special attack being made, from specialAttacks(), or null
+export default function CombatRoller({ character, stats, held, ferocity, special = null, targetChoice, onTargetChoice }) {
+  const [actions, setActions] = useState(DEFAULT_ACTIONS - (special?.cost ?? 0))
   const [result, setResult] = useState(null)
   const [hit, setHit] = useState(NO_HIT) // MoV and crits for the damage roll
   const [isRolling, setIsRolling] = useState(false) // waiting for the target's roll
@@ -124,6 +126,7 @@ export default function CombatRoller({ character, stats, held, ferocity, targetC
     const mov = defender ? marginOfVictory(rolled, defender) : null
     const opposed = {
       ...rolled, attackerId: character._rowId, targetId: target?.id, target: target?.name ?? null, isExtra, defender, mov,
+      special: special && { name: special.name, cost: special.cost },
     }
     setResult(opposed)
     // Fill in the damage roll. After a loss there is nothing to carry over.
@@ -138,10 +141,12 @@ export default function CombatRoller({ character, stats, held, ferocity, targetC
   // Crits and MoV belong to the target that was rolled against
   const chooseTarget = (choice) => { onTargetChoice(choice); setHit(NO_HIT) }
 
-  const damageNote = hit.lostBy > 0 ? `You lost by ${hit.lostBy}. Only roll damage for an opportunity or reckless attack.`
+  const damageNote = hit.lostBy > 0 ? `You lost by ${hit.lostBy}${special ? `, so ${special.name} has no effect` : ''}. Only roll damage for an opportunity or reckless attack.`
     : isExtra ? 'Extra attacker: type in your MoV.'
       : target && !target.attack ? `${target.name} has no attack stats, so it won't roll. Type in your MoV.` : ''
 
+  const onlyHand = offIndex === null || offIndex === mainIndex || offIndex === SHIELD_SLOT || (special?.main && special?.offhand) ? ''
+    : special?.main ? ' (main hand only)' : ' (offhand only)'
   const stanceText = !stance ? ''
     : waveRank > 0 ? (ferocity.active ? `: +${waveRank} precision (Ferocity cancels its expertise)` : `: +${waveRank} expertise and precision`)
       : stoneRank > 0 ? `: +${stoneRank} damage` : ''
@@ -149,13 +154,19 @@ export default function CombatRoller({ character, stats, held, ferocity, targetC
   return (
     <div style={{ ...surface, ...(ferocity.active ? { border: `1px solid ${FEROCITY_COLOR}` } : {}) }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 12 }}>
-        <span style={{ ...label, marginBottom: 0, color: 'var(--gold)', letterSpacing: '.2em', fontSize: '.65rem' }}>Melee Combat Roll</span>
+        <span style={{ ...label, marginBottom: 0, color: 'var(--gold)', letterSpacing: '.2em', fontSize: '.65rem' }}>{special?.name ?? 'Melee Combat Roll'}</span>
         {ferocity.active && (
           <span role="status" style={{ background: FEROCITY_COLOR, color: '#160b04', fontWeight: 700, fontSize: '.75rem', letterSpacing: '.1em', borderRadius: 4, padding: '4px 10px' }}>
             FEROCITY ACTIVE{levelMissing ? '' : ` · EXPERTISE ${effectiveExpertise({ base: 0, ferocityLevel })}`}
           </span>
         )}
       </div>
+
+      {special && (
+        <div style={{ marginBottom: 12, fontSize: '.85rem', color: 'var(--text2)' }}>
+          {special.summary}{onlyHand}{special.cost > 0 && `. It costs ${special.cost} action, already taken off the Actions below.`}
+        </div>
+      )}
 
       <fieldset disabled={isRolling} style={{ border: 0, margin: 0, padding: 0, minWidth: 0 }}>
       <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', marginBottom: 12 }}>
@@ -192,7 +203,7 @@ export default function CombatRoller({ character, stats, held, ferocity, targetC
       {result && (
         <div aria-live="polite" style={{ marginTop: 14 }}>
           <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap', marginBottom: 8, fontSize: '.85rem', color: 'var(--text2)' }}>
-            <span>Actions spent: {result.actions}</span>
+            <span>Actions spent: {result.actions}{result.special?.cost > 0 && `, plus ${result.special.cost} for ${result.special.name}`}</span>
             {result.waveBonus > 0 && <span>Wave Stance: +{result.waveBonus} expertise</span>}
             {result.ferocityLevel !== null && <span style={{ color: FEROCITY_COLOR }}>Ferocity (level {result.ferocityLevel})</span>}
           </div>
@@ -202,6 +213,9 @@ export default function CombatRoller({ character, stats, held, ferocity, targetC
           {result.defender && (
             <>
               <MovBanner mov={result.mov} winner={result.mov > 0 ? 'You win' : `${result.target} wins`} />
+              {pushText(result.special?.name, result.mov) && (
+                <div style={{ marginBottom: 8, color: 'var(--gold2)', overflowWrap: 'anywhere' }}>{result.target} is {pushText(result.special.name, result.mov)}.</div>
+              )}
               <div style={{ marginBottom: 8, fontSize: '.85rem', color: 'var(--text2)', overflowWrap: 'anywhere' }}>
                 {result.target} · Actions spent: {result.defender.actions}
               </div>
@@ -215,7 +229,7 @@ export default function CombatRoller({ character, stats, held, ferocity, targetC
 
       <DamageRoller character={character} stats={stats} target={target} note={damageNote} slots={slots} mainIndex={mainIndex} offIndex={offIndex}
         waveRank={waveRank} stoneRank={stoneRank} ferocityLevel={ferocityLevel} levelMissing={levelMissing}
-        hit={hit} onHitChange={change => setHit({ ...hit, ...change })} />
+        special={hit.lostBy > 0 ? null : special} hit={hit} onHitChange={change => setHit({ ...hit, ...change })} />
     </div>
   )
 }

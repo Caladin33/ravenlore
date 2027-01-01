@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "vite build",
     "lint": "eslint .",
-    "test": "node --test src/utils/combatRoll.test.js src/utils/damageRoll.test.js src/utils/targets.test.js src/utils/characterTarget.test.js src/utils/gmAdjust.test.js src/utils/rangedRoll.test.js src/utils/equipment.test.js",
+    "test": "node --test src/utils/combatRoll.test.js src/utils/damageRoll.test.js src/utils/targets.test.js src/utils/characterTarget.test.js src/utils/gmAdjust.test.js src/utils/rangedRoll.test.js src/utils/equipment.test.js src/utils/specialAttacks.test.js",
     "preview": "vite preview"
   },
   "dependencies": {

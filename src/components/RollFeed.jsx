@@ -1,4 +1,5 @@
 import { useCampaignRolls } from '../utils/campaignRolls'
+import { pushText } from '../utils/specialAttacks'
 import { DamageHand } from './DamageRoller'
 
 const STATUS = {
@@ -68,6 +69,7 @@ function FeedDefender({ roll }) {
       <div style={{ marginTop: 3, fontWeight: 700, overflowWrap: 'anywhere', color: mov > 0 ? '#5cb85c' : mov < 0 ? '#ff6b5e' : 'var(--gold2)' }}>
         MoV {mov > 0 ? `+${mov}` : mov} · {mov === 0 ? 'Tie' : `${mov > 0 ? character : target} wins`}
       </div>
+      {pushText(roll.special?.name, mov) && <div style={{ color: 'var(--gold2)', overflowWrap: 'anywhere' }}>{target} is {pushText(roll.special.name, mov)}</div>}
     </>
   )
 }
@@ -123,11 +125,15 @@ export default function RollFeed({ campaignId, title = 'Campaign Rolls' }) {
                     <>
                       <span style={{ overflowWrap: 'anywhere' }}>damage to {roll.target}{roll.rear ? ', from the rear' : ''}</span>
                       <span>MoV {roll.mov}</span>
+                      {roll.special && <span>{roll.special}</span>}
                     </>
                   ) : (
                     <>
                       {roll.target && <span style={{ overflowWrap: 'anywhere' }}>vs {roll.target}{roll.isExtra ? ' (extra attacker)' : ''}</span>}
-                      <span>{roll.actions} action{roll.actions === 1 ? '' : 's'}</span>
+                      <span>
+                        {roll.actions} action{roll.actions === 1 ? '' : 's'}
+                        {roll.special && (roll.special.cost > 0 ? `, plus ${roll.special.cost} for ${roll.special.name}` : ` · ${roll.special.name}`)}
+                      </span>
                       {roll.waveBonus > 0 && <span>Wave +{roll.waveBonus}</span>}
                       {roll.ferocityLevel !== null && <span>Ferocity {roll.ferocityLevel}</span>}
                     </>
