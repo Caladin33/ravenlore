@@ -586,6 +586,7 @@ const platePerLoc = {}
 
     return {
       name: weapon.name,
+      twoHanded: isTwoHanded,
       weaponClass: weapon.weaponClass,
       combatDie,
       damageDie,
@@ -638,6 +639,7 @@ const platePerLoc = {}
 
     return {
       name: weapon.name,
+      twoHanded: weapon.flags?.twoHanded || false,
       weaponClass,
       combatDie: weapon.combatDie,
       damageDie,
@@ -668,6 +670,9 @@ const platePerLoc = {}
     : 'Small Shield'
   const shieldSlotData = char.weapons?.shield || {}
   const shieldSlot = calcMeleeSlot({ ...shieldSlotData, name: shieldSlotWeaponName, slotLabel: 'Shield' })
+
+  // Empty hands: the character's own Unarmed slot if they have one, or a plain one
+  const unarmedSlot = calcMeleeSlot((char.weapons?.melee || []).slice(0, 4).find(slot => slot?.name === 'Unarmed') || { name: 'Unarmed' })
 
   // ── GENERAL SKILL SCORES ──────────────────
   const effectiveAttrs = { STR, DEX, CON, AW, CHR, WP }
@@ -733,6 +738,7 @@ const platePerLoc = {}
     meleeSlots,
     rangedSlots,
     shieldSlot,
+    unarmedSlot,
 
     generalSkillScores,
 

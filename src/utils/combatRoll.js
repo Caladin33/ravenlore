@@ -5,7 +5,8 @@
 export const MIN_ACTIONS = 0
 export const MAX_ACTIONS = 6
 export const DEFAULT_ACTIONS = 3
-export const SHIELD_SLOT = 4 // index in [melee 1-4, shield]
+export const SHIELD_SLOT = 4 // index in [melee 1-4, shield, Unarmed]
+export const UNARMED_SLOT = 5
 
 const UINT32_RANGE = 2 ** 32
 

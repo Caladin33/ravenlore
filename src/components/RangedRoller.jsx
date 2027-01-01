@@ -63,7 +63,8 @@ function shotText({ expertise, penalty, windPenalty }) {
 }
 
 // Shoots a ranged weapon. The GM gives the penalty first, then everything is rolled at once.
-export default function RangedRoller({ character, stats }) {
+// held: what heldWeapons() returns, with at least one ranged weapon
+export default function RangedRoller({ character, held, targetChoice, onTargetChoice }) {
   const { campaignId } = character
   const { shareShot } = useCampaignRolls(campaignId)
   const { targets, status } = useCampaignTargets(campaignId)
@@ -73,17 +74,13 @@ export default function RangedRoller({ character, stats }) {
   const [actions, setActions] = useState(DEFAULT_ACTIONS)
   const [rear, setRear] = useState(false)
   const [extra, setExtra] = useState('0')
-  const [targetChoice, setTargetChoice] = useState({ id: '', custom: null, isExtra: false })
   const [isWaiting, setIsWaiting] = useState(false) // for the penalty
   const [attack, setAttack] = useState(null) // the last shot: { shot, target, rear, setup, rolled, progress }
 
   // Leaving the page takes the pop-up off the GM's screen
   useEffect(() => cancelPenalty, [cancelPenalty])
 
-  const options = stats.rangedSlots.map((slot, index) => ({ slot, index })).filter(({ slot }) => slot && !slot.error)
-  if (options.length === 0) return null
-
-  const slot = (options.find(o => o.index === weaponChoice) ?? options[0]).slot
+  const slot = held.ranged[weaponChoice] ?? held.ranged[0]
   const target = targetChoice.id === 'custom' ? targetChoice.custom : targets.find(t => t.id === targetChoice.id) ?? null
   const canAim = (parseInt(character.martialSkills?.['Aimed Shot']?.rank) || 0) > 0
   const aimed = canAim && isAimed
@@ -132,12 +129,19 @@ export default function RangedRoller({ character, stats }) {
 
       <fieldset disabled={isWaiting} style={{ border: 0, margin: 0, padding: 0, minWidth: 0 }}>
         <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'flex-end', marginBottom: 12 }}>
+          {held.ranged.length === 1 ? (
+          <div style={{ flex: '1 1 160px', minWidth: 0 }}>
+            <span style={label}>Weapon</span>
+            <div style={{ padding: '6px 0', fontSize: '.95rem', color: 'var(--text)', overflowWrap: 'anywhere' }}>{slot.slotLabel || slot.name}</div>
+          </div>
+          ) : (
           <label style={{ flex: '1 1 160px', minWidth: 0 }}>
             <span style={label}>Weapon</span>
-            <select value={options.find(o => o.slot === slot).index} onChange={e => setWeaponChoice(Number(e.target.value))} style={field}>
-              {options.map(o => <option key={o.index} value={o.index}>{o.slot.slotLabel || o.slot.name}</option>)}
+            <select value={held.ranged.indexOf(slot)} onChange={e => setWeaponChoice(Number(e.target.value))} style={field}>
+              {held.ranged.map((option, index) => <option key={index} value={index}>{option.slotLabel || option.name}</option>)}
             </select>
           </label>
+          )}
           <label style={{ flex: '0 1 90px' }}>
             <span style={label}>Actions</span>
             <select value={Math.min(range.max, Math.max(range.min, actions))} onChange={e => setActions(Number(e.target.value))} style={field}>
@@ -164,7 +168,7 @@ export default function RangedRoller({ character, stats }) {
             </label>
           )}
         </div>
-        <TargetPicker targets={targets} status={status} choice={targetChoice} target={target} onChange={setTargetChoice} showExtra={false} />
+        <TargetPicker targets={targets} status={status} choice={targetChoice} target={target} onChange={onTargetChoice} showExtra={false} />
       </fieldset>
 
       <button type="button" onClick={shoot} disabled={!canShoot} style={{

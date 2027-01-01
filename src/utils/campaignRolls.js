@@ -2,10 +2,12 @@
 // Rolls live in memory and are gone after a reload. Targets are saved only in the
 // GM's browser, which sends them to players when they change or a player asks.
 import { useCallback, useEffect, useSyncExternalStore } from 'react'
+import armorTables from '../data/armor.json'
 import { supabase } from '../supabase'
 import { cleanDefendAnswer, cleanDefendAsk, cleanHit } from './characterTarget'
 import { cleanCombatRoll } from './combatRoll'
 import { cleanDamageRoll } from './damageRoll'
+import { cleanEquipReport, describeChanges } from './equipment'
 import { cleanNpcAnswer, cleanNpcAsk, loadNpcLimits, rollNpcDefense } from './gmAdjust'
 import { cleanPenaltyAnswer, cleanPenaltyAsk, cleanShot } from './rangedRoll'
 import { cleanTargetList, loadTargetList, newId, saveTargetList, targetsKey } from './targets'
@@ -34,7 +36,11 @@ const SHOT_EVENT = 'shot'
 const ASK_PENALTY_EVENT = 'penalty-ask'
 const PENALTY_EVENT = 'penalty-answer'
 const PENALTY_CANCEL_EVENT = 'penalty-cancel'
+// A character changes weapons, stance, form, shield, armor or Ferocity
+const EQUIP_EVENT = 'equip'
 const MAX_ROLLS = 50
+// Changes this close together are reported as one line
+const REPORT_DELAY_MS = 2000
 // No reply in this time means the player doesn't have the character open
 const SEEN_TIMEOUT_MS = 3000
 // The GM can apply a hit this long after a check before the player is looked for again
@@ -51,7 +57,7 @@ const EMPTY = { rolls: [], status: 'none', targetList: NO_TARGETS, targetsSaved:
 
 // Anyone on the channel can send anything, so every roll is checked and rebuilt.
 // Each kind has its own event and check, and all share one feed.
-const CHECKS = { [ROLL_EVENT]: cleanCombatRoll, [DAMAGE_EVENT]: cleanDamageRoll, [SHOT_EVENT]: cleanShot }
+const CHECKS = { [ROLL_EVENT]: cleanCombatRoll, [DAMAGE_EVENT]: cleanDamageRoll, [SHOT_EVENT]: cleanShot, [EQUIP_EVENT]: cleanEquipReport }
 
 // ── ONE SHARED CHANNEL PER CAMPAIGN ───────────────────────────────────────────
 // supabase.channel() returns the existing channel for a repeated topic, even one
@@ -405,6 +411,7 @@ function openChannel(store) {
     .on('broadcast', { event: ASK_NPC_EVENT }, ({ payload }) => receiveNpcAsk(store, payload))
     .on('broadcast', { event: NPC_ROLL_EVENT }, ({ payload }) => receiveNpcRoll(store, payload))
     .on('broadcast', { event: SHOT_EVENT }, ({ payload }) => receiveRoll(store, SHOT_EVENT, payload))
+    .on('broadcast', { event: EQUIP_EVENT }, ({ payload }) => receiveRoll(store, EQUIP_EVENT, payload))
     .on('broadcast', { event: ASK_PENALTY_EVENT }, ({ payload }) => receivePenaltyAsk(store, payload))
     .on('broadcast', { event: PENALTY_EVENT }, ({ payload }) => receivePenalty(store, payload))
     .on('broadcast', { event: PENALTY_CANCEL_EVENT }, ({ payload }) => closePenaltyAsk(store, payload?.id))
@@ -457,6 +464,32 @@ async function shareRoll(campaignId, event, character, result) {
   catch (error) { console.error('Error sharing roll:', error) }
   const delivery = outcome === 'ok' ? 'shared' : 'failed'
   update(store, { rolls: store.snapshot.rolls.map(r => (r.id === roll.id ? { ...r, delivery } : r)) })
+}
+
+// ── REPORTING EQUIPMENT CHANGES ───────────────────────────────────────────────
+
+const waitingReports = new Map() // character id -> { before, after, timer }
+
+function sendReport(key) {
+  const { before, after, timer } = waitingReports.get(key)
+  clearTimeout(timer)
+  waitingReports.delete(key)
+  const text = describeChanges(before, after, armorTables) // empty if it was all changed back
+  const { name, campaignId } = after.character
+  if (text && campaignId) shareRoll(campaignId, EQUIP_EVENT, name, { text })
+}
+
+// Tells the group about a change to what a character holds, wears or has become.
+// before and after: { character, ferocity }. isReady: don't wait for more changes.
+export function reportChanges(before, after, isReady = false) {
+  const key = after.character._rowId || after.character.name
+  const waiting = waitingReports.get(key)
+  if (!waiting && !describeChanges(before, after, armorTables)) return
+  clearTimeout(waiting?.timer)
+  waitingReports.set(key, {
+    before: waiting?.before ?? before, after, timer: setTimeout(() => sendReport(key), REPORT_DELAY_MS),
+  })
+  if (isReady) sendReport(key)
 }
 
 // ── HOOKS ─────────────────────────────────────────────────────────────────────

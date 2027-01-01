@@ -36,7 +36,9 @@ function readSetup(character, defense) {
 
 function AskPanel({ character, ask, startDefense, onDefend, markSeen, sendAnswer, closeAsk }) {
   const { rolls } = useCampaignRolls(character.campaignId)
-  // Weapons and stance start as they were last time; Ferocity as it is on the sheet right now
+  // Nothing can be changed once the attack has begun, so this keeps the sheet as it was
+  const [atStart] = useState(character)
+  // Actions start as they were last time; Ferocity as it is on the sheet right now
   const [defense, setDefense] = useState(() => {
     const { active, level } = loadFerocity(character)
     return { ...startDefense, ferocity: active, ferocityLevel: level }
@@ -51,17 +53,16 @@ function AskPanel({ character, ask, startDefense, onDefend, markSeen, sendAnswer
   const result = rolls.find(r => r.kind === 'combat' && r.defender && r.attackerId === ask.npcId
     && r.targetId === ask.characterId && r.receivedAt >= ask.receivedAt)
 
-  const setup = readSetup(character, defense)
+  const setup = readSetup(atStart, defense)
   const problem = !setup ? 'Your sheet can\'t be read, so let the GM roll.'
-    : setup.mainIndex === null ? 'You have no weapon to defend with, so let the GM decide.'
-      : setup.levelMissing ? 'Enter a Ferocity spell level of 1 or more.' : ''
+    : setup.levelMissing ? 'Enter a Ferocity spell level of 1 or more.' : ''
 
   const defend = async () => {
     const choices = { ...defense, main: setup.mainIndex, off: setup.offIndex, stance: setup.stance }
     const rolled = roll ?? rollCombat(setup)
     setRoll(rolled)
     setDelivery('sending')
-    onDefend(choices)
+    onDefend({ ...DEFAULT_DEFENSE, actions: defense.actions })
     setDelivery(await sendAnswer({ id: ask.id, declined: false, roll: rolled, defense: choices }) ? 'sent' : 'failed')
   }
   const letGmRoll = () => {

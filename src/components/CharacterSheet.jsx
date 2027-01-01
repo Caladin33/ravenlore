@@ -1,8 +1,10 @@
 import { useState, useMemo } from 'react'
 import { calculate } from '../utils/calculator'
 import { AttributeBlock, ArmorHPTable } from './SheetTopSections'
-import CombatRoller from './CombatRoller'
-import RangedRoller from './RangedRoller'
+import { reportChanges } from '../utils/campaignRolls'
+import { loadFerocity, storeFerocity } from '../utils/combatRoll'
+import AttackPanel from './AttackPanel'
+import EquipPanel from './EquipPanel'
 import weaponsData from '../data/weapons.json'
 import druidFormsData from '../data/druidForms.json'
 
@@ -416,6 +418,20 @@ function WeaponSlots({ character, onUpdateCharacter, stats }) {
 // ── MAIN COMPONENT ────────────────────────────────────────────────────────────
 export default function CharacterSheet({ character, onBack, onEditSkills, onUpdateCharacter, onRefresh }) {
   const [unfettered, setUnfettered] = useState(false)
+  const characterKey = character._rowId || character.name
+  const [ferocityChange, setFerocityChange] = useState(null) // { characterKey, ferocity }, since this page opened
+  const ferocity = ferocityChange?.characterKey === characterKey ? ferocityChange.ferocity : loadFerocity(character)
+
+  // The group hears about changes to weapons, stance, form, shield, armor and Ferocity
+  const updateAndReport = (updated) => {
+    reportChanges({ character, ferocity }, { character: updated, ferocity }, updated.equipped !== character.equipped)
+    return onUpdateCharacter(updated)
+  }
+  const changeFerocity = (next) => {
+    setFerocityChange({ characterKey, ferocity: next })
+    storeFerocity(character, next)
+    reportChanges({ character, ferocity }, { character, ferocity: next })
+  }
 
   const stats = useMemo(() => {
     try { return calculate(character, { unfettered }) }
@@ -461,13 +477,14 @@ export default function CharacterSheet({ character, onBack, onEditSkills, onUpda
       )}
 
       <AttributeBlock
-        stats={stats} character={character} onUpdateCharacter={onUpdateCharacter}
+        stats={stats} character={character} onUpdateCharacter={updateAndReport}
       />
 
-      <ArmorHPTable stats={stats} character={character} onUpdateCharacter={onUpdateCharacter} />
-      <WeaponSlots character={character} onUpdateCharacter={onUpdateCharacter} stats={stats} />
-      <RangedRoller key={`ranged-${character._rowId || character.name}`} character={character} stats={stats} />
-      <CombatRoller key={character._rowId || character.name} character={character} stats={stats} />
+      <ArmorHPTable stats={stats} character={character} onUpdateCharacter={updateAndReport} />
+      <EquipPanel key={`equip-${characterKey}`} character={character} stats={stats} ferocity={ferocity}
+        onFerocityChange={changeFerocity} onUpdateCharacter={updateAndReport} />
+      <AttackPanel key={`attack-${characterKey}`} character={character} stats={stats} ferocity={ferocity} />
+      <WeaponSlots character={character} onUpdateCharacter={updateAndReport} stats={stats} />
 
       {/* Skill Points */}
       <Section title="Skill Points">

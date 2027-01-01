@@ -72,6 +72,27 @@ function FeedDefender({ roll }) {
   )
 }
 
+function FeedTime({ roll }) {
+  return (
+    <>
+      <span>{new Date(roll.receivedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</span>
+      {DELIVERY[roll.delivery] && <span style={{ color: DELIVERY[roll.delivery].color }}>{DELIVERY[roll.delivery].text}</span>}
+    </>
+  )
+}
+
+// "Kara equips Sword and Small Shield"
+function FeedReport({ report }) {
+  return (
+    <div style={{ display: 'flex', flexWrap: 'wrap', columnGap: 10, alignItems: 'baseline', borderTop: '1px solid var(--border)', padding: '7px 4px 7px 0', fontSize: '.75rem', color: 'var(--text3)' }}>
+      <span style={{ color: 'var(--text2)', fontSize: '.85rem', overflowWrap: 'anywhere', minWidth: 0 }}>
+        <span style={{ color: 'var(--text)' }}>{report.character}</span> {report.text}
+      </span>
+      <FeedTime roll={report} />
+    </div>
+  )
+}
+
 export default function RollFeed({ campaignId, title = 'Campaign Rolls' }) {
   const { rolls, status } = useCampaignRolls(campaignId)
 
@@ -89,7 +110,7 @@ export default function RollFeed({ campaignId, title = 'Campaign Rolls' }) {
         ? <div style={{ color: 'var(--text3)' }}>No rolls yet.</div>
         : (
           <div style={{ maxHeight: 260, overflowY: 'auto' }}>
-            {rolls.map(roll => (
+            {rolls.map(roll => (roll.kind === 'equip' ? <FeedReport key={roll.id} report={roll} /> : (
               <div key={roll.id} style={{ borderTop: '1px solid var(--border)', padding: '7px 4px 7px 0' }}>
                 <div style={{ display: 'flex', flexWrap: 'wrap', columnGap: 10, alignItems: 'baseline', fontSize: '.75rem', color: 'var(--text3)' }}>
                   <span style={{ color: 'var(--text)', fontSize: '.88rem', overflowWrap: 'anywhere' }}>{roll.character}</span>
@@ -111,15 +132,14 @@ export default function RollFeed({ campaignId, title = 'Campaign Rolls' }) {
                       {roll.ferocityLevel !== null && <span>Ferocity {roll.ferocityLevel}</span>}
                     </>
                   )}
-                  <span>{new Date(roll.receivedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</span>
-                  {DELIVERY[roll.delivery] && <span style={{ color: DELIVERY[roll.delivery].color }}>{DELIVERY[roll.delivery].text}</span>}
+                  <FeedTime roll={roll} />
                 </div>
                 {roll.kind === 'shot' ? <FeedShot shot={roll} /> : roll.hands.map((hand, i) => (roll.kind === 'damage'
                   ? <DamageHand key={hand.hand} hand={hand} before={roll.hands[i - 1]} targetName={roll.target} compact />
                   : <FeedHand key={hand.hand} hand={hand} />))}
                 {roll.defender && <FeedDefender roll={roll} />}
               </div>
-            ))}
+            )))}
           </div>
         )}
     </div>

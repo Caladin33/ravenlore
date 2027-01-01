@@ -1,12 +1,12 @@
 import { useState } from 'react'
 import {
-  DEFAULT_ACTIONS, MAX_ACTIONS, MIN_ACTIONS, SHIELD_SLOT, effectiveExpertise, loadFerocity, marginOfVictory, rollCombat,
-  storeFerocity,
+  DEFAULT_ACTIONS, MAX_ACTIONS, MIN_ACTIONS, effectiveExpertise, marginOfVictory, rollCombat,
 } from '../utils/combatRoll'
 import { useCampaignRolls, useCampaignTargets, useNpcRoll } from '../utils/campaignRolls'
 import { rollNpcDefense } from '../utils/gmAdjust'
+import { defenseText } from '../utils/characterTarget'
+import { knownStances } from '../utils/equipment'
 import DamageRoller from './DamageRoller'
-import RollFeed from './RollFeed'
 import TargetPicker from './TargetPicker'
 
 // ── STYLES ────────────────────────────────────────────────────────────────────
@@ -23,11 +23,7 @@ const field = {
   width: '100%', background: 'var(--bg2)', border: '1px solid var(--border)', color: 'var(--text)',
   borderRadius: 4, padding: '7px 8px', fontFamily: 'Georgia, serif', fontSize: '.9rem',
 }
-const checkRow = {
-  display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', fontSize: '.88rem', color: 'var(--text2)',
-}
 
-const STANCES = { wave: 'Wave Stance', stone: 'Stone Stance' }
 // MoV is often 0 (opportunity attacks and reckless attacks), so it starts there
 const NO_HIT = { mov: '0', main: '0', offhand: '0', lostBy: 0 }
 
@@ -88,49 +84,27 @@ export function MovBanner({ mov, winner, forDefender = false }) {
 }
 
 // ── ROLLER ────────────────────────────────────────────────────────────────────
-export default function CombatRoller({ character, stats }) {
-  const [mainChoice, setMainChoice] = useState(null)
-  const [offChoice, setOffChoice] = useState(null)
+// held: the weapons and stance from heldWeapons(). ferocity: { active, level }. Both are set in the Equip area.
+export default function CombatRoller({ character, stats, held, ferocity, targetChoice, onTargetChoice }) {
   const [actions, setActions] = useState(DEFAULT_ACTIONS)
-  const [stanceChoice, setStanceChoice] = useState('none')
-  const [ferocity, setFerocity] = useState(() => loadFerocity(character))
   const [result, setResult] = useState(null)
   const [hit, setHit] = useState(NO_HIT) // MoV and crits for the damage roll
   const [isRolling, setIsRolling] = useState(false) // waiting for the target's roll
   const askNpcRoll = useNpcRoll(character.campaignId)
-  const [targetChoice, setTargetChoice] = useState({ id: '', custom: null, isExtra: false })
   const { shareRoll } = useCampaignRolls(character.campaignId)
   const { targets, status } = useCampaignTargets(character.campaignId)
 
   const target = targetChoice.id === 'custom' ? targetChoice.custom : targets.find(t => t.id === targetChoice.id) ?? null
   const isExtra = target !== null && targetChoice.isExtra
 
-  // Four melee slots, then the shield at SHIELD_SLOT
-  const slots = [...Array.from({ length: SHIELD_SLOT }, (_, i) => stats.meleeSlots[i] || null), stats.shieldSlot]
-  const options = slots
-    .map((slot, index) => ({ slot, index }))
-    .filter(({ slot }) => slot && !slot.error && /^d[1-9]\d*$/i.test(slot.combatDie))
-
-  // A chosen weapon can be removed from its slot, so fall back if it is gone
-  const available = (index) => options.some(o => o.index === index)
-  const mainIndex = available(mainChoice) ? mainChoice : (options[0]?.index ?? null)
-  const offIndex = available(offChoice) ? offChoice : null
-
-  const stanceRanks = Object.fromEntries(Object.entries(STANCES)
-    .map(([key, name]) => [key, parseInt(character.arcaneSkills?.[name]?.rank) || 0]))
-  const stance = stanceRanks[stanceChoice] > 0 ? stanceChoice : 'none'
-  const waveRank = stance === 'wave' ? stanceRanks.wave : 0
-  const stoneRank = stance === 'stone' ? stanceRanks.stone : 0
+  const { slots, mainIndex, offIndex } = held
+  const stance = knownStances(character).find(({ key }) => key === held.stance)
+  const waveRank = stance?.key === 'wave' ? stance.rank : 0
+  const stoneRank = stance?.key === 'stone' ? stance.rank : 0
   const level = parseLevel(ferocity.level)
   const ferocityLevel = ferocity.active ? level : null
   const levelMissing = ferocity.active && level === null
-  const canRoll = mainIndex !== null && !levelMissing && !isRolling
-
-  const updateFerocity = (change) => {
-    const next = { ...ferocity, ...change }
-    setFerocity(next)
-    storeFerocity(character, next)
-  }
+  const canRoll = !levelMissing && !isRolling
 
   const handleRoll = async () => {
     const rolled = rollCombat({ slots, mainIndex, offIndex, actions, waveRank, ferocityLevel })
@@ -161,23 +135,16 @@ export default function CombatRoller({ character, stats }) {
     shareRoll(character.name, opposed)
   }
 
-  // Crits and MoV belong to the weapons and target that were rolled
-  const chooseMain = (index) => { setMainChoice(index); setHit(NO_HIT) }
-  const chooseOff = (index) => { setOffChoice(index); setHit(NO_HIT) }
-
-  const chooseTarget = (choice) => { setTargetChoice(choice); setHit(NO_HIT) }
+  // Crits and MoV belong to the target that was rolled against
+  const chooseTarget = (choice) => { onTargetChoice(choice); setHit(NO_HIT) }
 
   const damageNote = hit.lostBy > 0 ? `You lost by ${hit.lostBy}. Only roll damage for an opportunity or reckless attack.`
     : isExtra ? 'Extra attacker: type in your MoV.'
       : target && !target.attack ? `${target.name} has no attack stats, so it won't roll. Type in your MoV.` : ''
 
-  const optionText = ({ slot, index }) => {
-    const name = slot.slotLabel || slot.name
-    return index === SHIELD_SLOT ? name : `${index + 1}. ${name}`
-  }
-  const offhandNote = offIndex === null ? ''
-    : offIndex === mainIndex ? ' (two-handed)'
-      : offIndex === SHIELD_SLOT ? ' (defends only)' : ''
+  const stanceText = !stance ? ''
+    : waveRank > 0 ? (ferocity.active ? `: +${waveRank} precision (Ferocity cancels its expertise)` : `: +${waveRank} expertise and precision`)
+      : stoneRank > 0 ? `: +${stoneRank} damage` : ''
 
   return (
     <div style={{ ...surface, ...(ferocity.active ? { border: `1px solid ${FEROCITY_COLOR}` } : {}) }}>
@@ -192,53 +159,19 @@ export default function CombatRoller({ character, stats }) {
 
       <fieldset disabled={isRolling} style={{ border: 0, margin: 0, padding: 0, minWidth: 0 }}>
       <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', marginBottom: 12 }}>
-        <label style={{ flex: '1 1 160px' }}>
-          <span style={label}>Main Hand</span>
-          <select value={mainIndex ?? ''} onChange={e => chooseMain(Number(e.target.value))} disabled={options.length === 0} style={field}>
-            {options.length === 0 && <option value="">No weapons</option>}
-            {options.map(o => <option key={o.index} value={o.index}>{optionText(o)}</option>)}
-          </select>
-        </label>
-        <label style={{ flex: '1 1 160px' }}>
-          <span style={label}>Offhand{offhandNote}</span>
-          <select value={offIndex ?? ''} onChange={e => chooseOff(e.target.value === '' ? null : Number(e.target.value))} style={field}>
-            <option value="">None</option>
-            {options.map(o => <option key={o.index} value={o.index}>{optionText(o)}</option>)}
-          </select>
-        </label>
+        <div style={{ flex: '1 1 200px', minWidth: 0 }}>
+          <span style={label}>Fighting With</span>
+          <div style={{ padding: '6px 0', fontSize: '.95rem', color: 'var(--text)', overflowWrap: 'anywhere' }}>
+            {defenseText({ slots, mainIndex, offIndex })}
+            {stance && <span style={{ color: 'var(--text2)', fontSize: '.85rem' }}> · {stance.name}{stanceText}</span>}
+          </div>
+        </div>
         <label style={{ flex: '0 1 90px' }}>
           <span style={label}>Actions</span>
           <select value={actions} onChange={e => setActions(Number(e.target.value))} style={field}>
             {Array.from({ length: MAX_ACTIONS - MIN_ACTIONS + 1 }, (_, i) => MIN_ACTIONS + i)
               .map(n => <option key={n} value={n}>{n}</option>)}
           </select>
-        </label>
-      </div>
-
-      <div style={{ display: 'flex', alignItems: 'center', gap: 18, flexWrap: 'wrap', minHeight: 34, marginBottom: 12 }}>
-        {Object.values(stanceRanks).some(rank => rank > 0) && (
-          <label style={{ ...checkRow, cursor: 'default', flexWrap: 'wrap' }}>
-            Stance
-            <select value={stance} onChange={e => setStanceChoice(e.target.value)} style={{ ...field, width: 'auto', padding: '5px 8px' }}>
-              <option value="none">None</option>
-              {Object.entries(STANCES).filter(([key]) => stanceRanks[key] > 0)
-                .map(([key, name]) => <option key={key} value={key}>{name}</option>)}
-            </select>
-            <span style={{ fontSize: '.78rem', color: 'var(--text3)' }}>
-              {waveRank > 0 && (ferocity.active ? `+${waveRank} precision (Ferocity cancels its expertise)` : `+${waveRank} expertise and precision`)}
-              {stoneRank > 0 && `+${stoneRank} damage`}
-            </span>
-          </label>
-        )}
-        <label style={checkRow}>
-          <input type="checkbox" checked={ferocity.active} onChange={e => updateFerocity({ active: e.target.checked })} />
-          Ferocity
-        </label>
-        <label style={{ ...checkRow, cursor: 'default' }}>
-          Spell level
-          <input type="number" min="1" step="1" value={ferocity.level} aria-invalid={levelMissing}
-            onChange={e => updateFerocity({ level: e.target.value })}
-            style={{ ...field, width: 70, padding: '5px 8px', ...(levelMissing ? { border: '1px solid #c94a4a' } : {}) }} />
         </label>
       </div>
 
@@ -283,10 +216,6 @@ export default function CombatRoller({ character, stats }) {
       <DamageRoller character={character} stats={stats} target={target} note={damageNote} slots={slots} mainIndex={mainIndex} offIndex={offIndex}
         waveRank={waveRank} stoneRank={stoneRank} ferocityLevel={ferocityLevel} levelMissing={levelMissing}
         hit={hit} onHitChange={change => setHit({ ...hit, ...change })} />
-
-      <div style={{ marginTop: 14 }}>
-        <RollFeed campaignId={character.campaignId} />
-      </div>
     </div>
   )
 }

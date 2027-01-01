@@ -1,20 +1,18 @@
 // Turns a character's sheet into something an NPC can attack.
 // Pure functions: `stats` comes from calculate() and `armorTables` is data/armor.json.
-import { DEFAULT_ACTIONS, MAX_ACTIONS, MIN_ACTIONS, SHIELD_SLOT, cleanSide } from './combatRoll.js'
-import { COMMITTED_STRIKES_WEAPONS, LOCATIONS, cleanDamageRoll } from './damageRoll.js'
+import { DEFAULT_ACTIONS, MAX_ACTIONS, MIN_ACTIONS, SHIELD_SLOT, UNARMED_SLOT, cleanSide } from './combatRoll.js'
+import { LOCATIONS, cleanDamageRoll } from './damageRoll.js'
+import { STANCES, hasShield, heldWeapons, knownStances } from './equipment.js'
 import { blankTarget } from './targets.js'
 
-export const DEFENSE_STANCES = { wave: 'Wave Stance', wind: 'Wind Stance', stone: 'Stone Stance' }
-
-// main and off: a slot index. off can also be null for none.
-// 'auto' picks the first weapon, and a shield if one is equipped and a hand is free.
+// 'auto' is what the sheet says now. Once a player has answered, main and off are slot
+// indexes (off can be null) and stance is a key of STANCES or 'none', so later changes don't count.
 export const DEFAULT_DEFENSE = {
-  main: 'auto', off: 'auto', actions: DEFAULT_ACTIONS, stance: 'none', ferocity: false, ferocityLevel: '1',
+  main: 'auto', off: 'auto', actions: DEFAULT_ACTIONS, stance: 'auto', ferocity: false, ferocityLevel: '1',
 }
 
 const whole = (value) => Math.trunc(Number(value)) || 0
 const count = (value) => Math.max(0, whole(value))
-const hasShield = (character) => (character.armor?.shield?.type || 'None') !== 'None'
 
 // Codes such as "MW": size, then material. A shield that was never hit has no saved HP.
 function shieldHPNow(character, armorTables) {
@@ -24,33 +22,35 @@ function shieldHPNow(character, armorTables) {
 }
 
 // Checks the choices in the defense form against the character's current sheet.
-// Returns { slots, options, mainIndex, offIndex, actions, stance, stanceRanks,
-//           waveRank, windRank, ferocityLevel, levelMissing }
+// Someone who has never equipped anything gets a guess: their first weapon, and a shield if
+// they have one and a hand is free.
+// Returns { isSet (false for a guess), slots, mainIndex, offIndex, actions, stance,
+//           waveRank, windRank, ferocityLevel, levelMissing, form }
 export function resolveDefense(character, stats, defense) {
-  // Four melee slots, then the shield at SHIELD_SLOT
-  const slots = [...Array.from({ length: SHIELD_SLOT }, (_, i) => stats.meleeSlots[i] || null), stats.shieldSlot]
-  const options = slots
-    .map((slot, index) => ({ slot, index }))
-    .filter(({ slot }) => slot && !slot.error && /^d[1-9]\d*$/i.test(slot.combatDie))
-  const available = (index) => options.some(option => option.index === index)
+  const held = heldWeapons(character, stats)
+  const { slots, isSet } = held
+  const available = (index) => Boolean(slots[index]) && !slots[index].error && /^d[1-9]\d*$/i.test(slots[index].combatDie)
 
-  const mainIndex = available(defense.main) ? defense.main : (options[0]?.index ?? null)
-  const needsTwoHands = COMMITTED_STRIKES_WEAPONS[slots[mainIndex]?.name] === true
-  const shieldReady = hasShield(character) && available(SHIELD_SLOT) && mainIndex !== SHIELD_SLOT && !needsTwoHands
-  const autoOff = shieldReady ? SHIELD_SLOT : null
+  const firstWeapon = slots.findIndex((_, index) => index < SHIELD_SLOT && available(index))
+  const autoMain = isSet ? held.mainIndex : firstWeapon === -1 ? UNARMED_SLOT : firstWeapon
+  const mainIndex = available(defense.main) ? defense.main : autoMain
+  const freeHand = slots[mainIndex]?.twoHanded !== true && mainIndex !== SHIELD_SLOT
+  const autoOff = isSet ? held.offIndex : hasShield(character) && freeHand ? SHIELD_SLOT : null
   const offIndex = defense.off === 'auto' ? autoOff : available(defense.off) ? defense.off : null
 
-  const stanceRanks = Object.fromEntries(Object.entries(DEFENSE_STANCES)
-    .map(([key, name]) => [key, count(character.arcaneSkills?.[name]?.rank)]))
-  const stance = stanceRanks[defense.stance] > 0 ? defense.stance : 'none'
+  const stances = knownStances(character)
+  const wanted = defense.stance === 'auto' ? held.stance : defense.stance
+  const rankOf = (key) => (wanted === key ? stances.find(known => known.key === key)?.rank ?? 0 : 0)
   const level = /^[1-9]\d{0,2}$/.test(defense.ferocityLevel) ? Number(defense.ferocityLevel) : null
 
   return {
-    slots, options, mainIndex, offIndex, actions: defense.actions, stance, stanceRanks,
-    waveRank: stance === 'wave' ? stanceRanks.wave : 0,
-    windRank: stance === 'wind' ? stanceRanks.wind : 0,
+    isSet: isSet || defense.main !== 'auto', slots, mainIndex, offIndex, actions: defense.actions,
+    stance: stances.some(({ key }) => key === wanted) ? wanted : 'none',
+    waveRank: rankOf('wave'),
+    windRank: rankOf('wind'),
     ferocityLevel: defense.ferocity ? level : null,
     levelMissing: defense.ferocity && level === null,
+    form: stats.activeForm || null,
   }
 }
 
@@ -93,6 +93,14 @@ export function characterTarget({ character, stats, setup, armorTables }) {
     breaches: forEachPart(part => (immuneToBreaches.includes(part) ? 0 : count(armor[part]?.breaches))),
     immuneToBreaches,
   }
+}
+
+// "Sword and Shield · Wind Stance", or "Claymore in both hands · Bear form"
+export function defenseText({ slots, mainIndex, offIndex, stance, form }) {
+  const name = (index) => slots[index].slotLabel || slots[index].name
+  const weapons = offIndex === null ? name(mainIndex)
+    : offIndex === mainIndex ? `${name(mainIndex)} in both hands` : `${name(mainIndex)} and ${name(offIndex)}`
+  return [weapons, STANCES[stance], form && `${form} form`].filter(Boolean).join(' · ')
 }
 
 // ── APPLYING DAMAGE ───────────────────────────────────────────────────────────
@@ -185,9 +193,9 @@ export function cleanDefendAnswer(answer) {
 
   const roll = cleanSide(answer.roll)
   const { main, off, actions, stance, ferocity, ferocityLevel } = answer.defense ?? {}
-  if (!roll || !isWhole(main, 0, SHIELD_SLOT) || (off !== null && !isWhole(off, 0, SHIELD_SLOT))) return null
+  if (!roll || !isWhole(main, 0, UNARMED_SLOT) || (off !== null && !isWhole(off, 0, UNARMED_SLOT))) return null
   if (!isWhole(actions, MIN_ACTIONS, MAX_ACTIONS) || typeof ferocity !== 'boolean') return null
-  if (stance !== 'none' && !Object.hasOwn(DEFENSE_STANCES, String(stance))) return null
+  if (stance !== 'none' && !Object.hasOwn(STANCES, String(stance))) return null
   if (typeof ferocityLevel !== 'string') return null
   return { id, declined: false, roll, defense: { main, off, actions, stance, ferocity, ferocityLevel: ferocityLevel.slice(0, 3) } }
 }

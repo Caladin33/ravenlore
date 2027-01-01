@@ -129,6 +129,10 @@ export default function NpcAttack({ npc, mode, win, limit, campaignId, targets, 
   const target = enemyNpc ?? sheet?.target ?? null
   const attackSetup = npcSlots(npc)
 
+  // Players change what they have equipped during a fight, so show the newest
+  const isCharacter = character !== null
+  useEffect(() => { if (isCharacter) loadCharacters().catch(() => {}) }, [isCharacter, opponentId, loadCharacters])
+
   const chooseOpponent = (id) => {
     setOpponentId(id)
     setDefense(DEFAULT_DEFENSE)
@@ -159,10 +163,13 @@ export default function NpcAttack({ npc, mode, win, limit, campaignId, targets, 
   const combatProblem = !opponentId || (!enemyNpc && !character) ? 'Choose who to attack.'
     : character && !sheet ? `${character.name}'s sheet can't be read.`
       : canFight && gmDefends && sheet?.setup.levelMissing ? 'Enter a Ferocity spell level of 1 or more.'
-        : canFight && sheet && sheet.setup.mainIndex === null ? `${character.name} has no weapon to defend with. Use Extra attacker instead.` : ''
+        : ''
 
   const asksPlayer = canFight && character !== null && !gmDefends
   const showsForm = sheet && !isAsking && (mode === 'damage' || gmDefends || hasAnswered)
+
+  // Forgets the weapons and stance from the player's last answer
+  const forgetAnswer = () => setDefense(({ actions: spent, ferocity, ferocityLevel }) => ({ ...DEFAULT_DEFENSE, actions: spent, ferocity, ferocityLevel }))
 
   // Returns the player's roll, or null if there isn't one
   const askPlayer = async () => {
@@ -171,10 +178,11 @@ export default function NpcAttack({ npc, mode, win, limit, campaignId, targets, 
     setIsAsking(false)
     if (answer.cancelled) return null
     if (answer.offline || answer.declined) {
+      forgetAnswer()
       setGmDefends(true)
       setNotice(answer.offline
-        ? `${character.name} isn't online. Choose how they defend, then roll.`
-        : `${character.name}'s player asked you to roll. Choose how they defend, then roll.`)
+        ? `${character.name} isn't online. Check how they defend, then roll.`
+        : `${character.name}'s player asked you to roll. Check how they defend, then roll.`)
       return null
     }
     setDefense(answer.defense) // the damage roll needs their shield and stance too
@@ -183,6 +191,7 @@ export default function NpcAttack({ npc, mode, win, limit, campaignId, targets, 
   }
   const defendForThem = () => {
     cancelAsk()
+    forgetAnswer()
     setGmDefends(true)
     setNotice('')
   }
@@ -227,10 +236,6 @@ export default function NpcAttack({ npc, mode, win, limit, campaignId, targets, 
       } else if (canFight && character) {
         const read = await loadSheet()
         if (!read) return
-        if (read.setup.mainIndex === null) {
-          setProblem(`${character.name} has no weapon to defend with.`)
-          return
-        }
         defender = rollCombat(read.setup)
       }
       const rolled = rollCombat({ ...attackSetup, actions })
@@ -335,7 +340,7 @@ export default function NpcAttack({ npc, mode, win, limit, campaignId, targets, 
       {showsForm && (
         <div style={{ marginBottom: 12 }}>
           <div style={side}>How {character.name} defends</div>
-          <DefenseForm defense={defense} setup={sheet.setup} onChange={setDefense} />
+          <DefenseForm defense={defense} setup={sheet.setup} onChange={setDefense} setsFerocity />
         </div>
       )}
 
