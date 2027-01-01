@@ -2,6 +2,7 @@ import { useState, useMemo } from 'react'
 import { calculate } from '../utils/calculator'
 import { AttributeBlock, ArmorHPTable } from './SheetTopSections'
 import CombatRoller from './CombatRoller'
+import RangedRoller from './RangedRoller'
 import weaponsData from '../data/weapons.json'
 import druidFormsData from '../data/druidForms.json'
 
@@ -465,6 +466,7 @@ export default function CharacterSheet({ character, onBack, onEditSkills, onUpda
 
       <ArmorHPTable stats={stats} character={character} onUpdateCharacter={onUpdateCharacter} />
       <WeaponSlots character={character} onUpdateCharacter={onUpdateCharacter} stats={stats} />
+      <RangedRoller key={`ranged-${character._rowId || character.name}`} character={character} stats={stats} />
       <CombatRoller key={character._rowId || character.name} character={character} stats={stats} />
 
       {/* Skill Points */}

@@ -36,6 +36,26 @@ function FeedHand({ hand }) {
   )
 }
 
+// A shot's hit roll, then its damage
+function FeedShot({ shot }) {
+  const kept = shot.dice.filter(die => die.kept).map(die => die.value)
+  return (
+    <>
+      <div style={{ display: 'flex', gap: 10, justifyContent: 'space-between', alignItems: 'baseline' }}>
+        <span style={{ minWidth: 0, overflowWrap: 'anywhere', color: 'var(--text3)', fontSize: '.78rem' }}>
+          {shot.combatDie}: {kept.join(' + ')} {shot.expertise < 0 ? '-' : '+'} {Math.abs(shot.expertise)}
+          {' · '}{shot.penalty < 0 ? `Bonus ${-shot.penalty}` : `Penalty ${shot.penalty}`}{shot.windPenalty > 0 ? ` · Wind ${shot.windPenalty}` : ''}
+        </span>
+        <span style={{ flexShrink: 0, fontWeight: 700, color: shot.isHit ? '#5cb85c' : '#ff6b5e' }}>
+          {shot.isHit && shot.isCrit && <span style={{ fontSize: '.7rem', letterSpacing: '.1em', marginRight: 8, color: 'var(--gold2)' }}>CRITICAL HIT</span>}
+          {shot.isHit ? `Hit Surplus ${shot.surplus}` : `Miss (${shot.surplus})`}
+        </span>
+      </div>
+      {shot.hands.map(hand => <DamageHand key={hand.hand} hand={hand} targetName={shot.target} marginName="Hit Surplus" compact />)}
+    </>
+  )
+}
+
 // The target's side of an opposed roll, then who won
 function FeedDefender({ roll }) {
   const { defender, target, mov, character } = roll
@@ -73,7 +93,12 @@ export default function RollFeed({ campaignId, title = 'Campaign Rolls' }) {
               <div key={roll.id} style={{ borderTop: '1px solid var(--border)', padding: '7px 4px 7px 0' }}>
                 <div style={{ display: 'flex', flexWrap: 'wrap', columnGap: 10, alignItems: 'baseline', fontSize: '.75rem', color: 'var(--text3)' }}>
                   <span style={{ color: 'var(--text)', fontSize: '.88rem', overflowWrap: 'anywhere' }}>{roll.character}</span>
-                  {roll.kind === 'damage' ? (
+                  {roll.kind === 'shot' ? (
+                    <>
+                      <span style={{ overflowWrap: 'anywhere' }}>shoots {roll.label} at {roll.target}{roll.rear ? ', from the rear' : ''}{roll.aimed ? ' (Aimed Shot)' : ''}</span>
+                      <span>{roll.dice.length} action{roll.dice.length === 1 ? '' : 's'}</span>
+                    </>
+                  ) : roll.kind === 'damage' ? (
                     <>
                       <span style={{ overflowWrap: 'anywhere' }}>damage to {roll.target}{roll.rear ? ', from the rear' : ''}</span>
                       <span>MoV {roll.mov}</span>
@@ -89,7 +114,7 @@ export default function RollFeed({ campaignId, title = 'Campaign Rolls' }) {
                   <span>{new Date(roll.receivedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</span>
                   {DELIVERY[roll.delivery] && <span style={{ color: DELIVERY[roll.delivery].color }}>{DELIVERY[roll.delivery].text}</span>}
                 </div>
-                {roll.hands.map((hand, i) => (roll.kind === 'damage'
+                {roll.kind === 'shot' ? <FeedShot shot={roll} /> : roll.hands.map((hand, i) => (roll.kind === 'damage'
                   ? <DamageHand key={hand.hand} hand={hand} before={roll.hands[i - 1]} targetName={roll.target} compact />
                   : <FeedHand key={hand.hand} hand={hand} />))}
                 {roll.defender && <FeedDefender roll={roll} />}

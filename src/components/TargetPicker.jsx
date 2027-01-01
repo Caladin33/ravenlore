@@ -18,7 +18,8 @@ const smallButton = {
 // Who is being attacked: one of the GM's targets, or a custom one typed in here.
 // choice: { id: '' | 'custom' | a target's id, custom: a target or null, isExtra }
 // target: the target that choice points to, or null
-export default function TargetPicker({ targets, status, choice, target, onChange }) {
+// showExtra: whether Extra attacker applies to this kind of attack
+export default function TargetPicker({ targets, status, choice, target, onChange, showExtra = true }) {
   const [draft, setDraft] = useState(null) // the custom target in the form
   const { id, custom, isExtra } = choice
 
@@ -49,7 +50,7 @@ export default function TargetPicker({ targets, status, choice, target, onChange
         {id === 'custom' && custom && !draft && (
           <button type="button" onClick={() => setDraft(custom)} style={smallButton}>Edit Custom</button>
         )}
-        {target && (
+        {target && showExtra && (
           <label title="Someone else is already fighting this target, so it doesn't roll again"
             style={{ display: 'flex', alignItems: 'center', gap: 8, minHeight: 34, cursor: 'pointer', fontSize: '.88rem', color: 'var(--text2)' }}>
             <input type="checkbox" checked={isExtra} onChange={e => onChange({ ...choice, isExtra: e.target.checked })} />

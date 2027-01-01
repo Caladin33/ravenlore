@@ -29,8 +29,9 @@ function hpColor(hpLost) {
 
 // ── RESULT ────────────────────────────────────────────────────────────────────
 // One hand's result. `before` is the offhand, when it went first.
-// compact: the smaller version used in the roll feed
-export function DamageHand({ hand, before, targetName, compact = false }) {
+// compact: the smaller version used in the roll feed. marginName: see damageText()
+// title: replaces "Main Hand"
+export function DamageHand({ hand, before, targetName, compact = false, marginName, title }) {
   const notes = before ? carriedOver(before, hand) : []
   const critSources = [
     hand.crits.rolled > 0 && `${hand.crits.rolled} rolled`,
@@ -42,7 +43,7 @@ export function DamageHand({ hand, before, targetName, compact = false }) {
     <div style={compact ? { marginTop: 4 } : {
       flex: '1 1 220px', minWidth: 0, background: 'var(--bg2)', border: '1px solid var(--border)', borderRadius: 6, padding: '10px 12px',
     }}>
-      {!compact && <span style={label}>{hand.hand === 'main' ? 'Main Hand' : 'Offhand (first)'}</span>}
+      {!compact && <span style={label}>{title ?? (hand.hand === 'main' ? 'Main Hand' : 'Offhand (first)')}</span>}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 10 }}>
         <span style={{ minWidth: 0, overflowWrap: 'anywhere', ...(compact ? {} : { color: 'var(--gold2)', fontWeight: 600 }) }}>
           {hand.label}{compact && hand.hand === 'offhand' ? ' (offhand)' : ''}
@@ -51,7 +52,7 @@ export function DamageHand({ hand, before, targetName, compact = false }) {
       </div>
       <div style={{ fontSize: '.78rem', color: 'var(--text3)', overflowWrap: 'anywhere', lineHeight: 1.5 }}>
         <div>Targeting {hand.targeting} (d20: {hand.d20}, Precision {hand.precision}, Evasion {hand.evasion})</div>
-        {hand.place !== 'evaded' && <div>Damage {hand.damage.total}: {damageText(hand)}</div>}
+        {hand.place !== 'evaded' && <div>Damage {hand.damage.total}: {damageText(hand, marginName)}</div>}
         {!compact && hand.place !== 'evaded' && critSources.length > 0 && <div>Crits: {critSources.join(', ')}</div>}
         {notes.length > 0 && <div style={{ color: 'var(--text2)' }}>After the offhand: {notes.join(', ')}</div>}
       </div>

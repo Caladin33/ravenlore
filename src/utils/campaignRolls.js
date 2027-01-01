@@ -7,6 +7,7 @@ import { cleanDefendAnswer, cleanDefendAsk, cleanHit } from './characterTarget'
 import { cleanCombatRoll } from './combatRoll'
 import { cleanDamageRoll } from './damageRoll'
 import { cleanNpcAnswer, cleanNpcAsk, loadNpcLimits, rollNpcDefense } from './gmAdjust'
+import { cleanPenaltyAnswer, cleanPenaltyAsk, cleanShot } from './rangedRoll'
 import { cleanTargetList, loadTargetList, newId, saveTargetList, targetsKey } from './targets'
 
 const ROLL_EVENT = 'combat-roll'
@@ -28,6 +29,11 @@ const HIT_CANCEL_EVENT = 'hit-cancel'
 // A player attacks an NPC: their app asks the GM's app for the NPC's roll
 const ASK_NPC_EVENT = 'npc-ask'
 const NPC_ROLL_EVENT = 'npc-roll'
+// A player shoots: the GM is asked for the penalty. The player can type it instead, which cancels.
+const SHOT_EVENT = 'shot'
+const ASK_PENALTY_EVENT = 'penalty-ask'
+const PENALTY_EVENT = 'penalty-answer'
+const PENALTY_CANCEL_EVENT = 'penalty-cancel'
 const MAX_ROLLS = 50
 // No reply in this time means the player doesn't have the character open
 const SEEN_TIMEOUT_MS = 3000
@@ -41,11 +47,11 @@ const REPLY_DELAY_MS = 500
 const ONE_DAY_MS = 24 * 60 * 60 * 1000
 
 const NO_TARGETS = { updatedAt: 0, targets: [] }
-const EMPTY = { rolls: [], status: 'none', targetList: NO_TARGETS, targetsSaved: true, targetsSent: true, asks: [], isAskSeen: false, hits: [], sentHits: [] }
+const EMPTY = { rolls: [], status: 'none', targetList: NO_TARGETS, targetsSaved: true, targetsSent: true, asks: [], isAskSeen: false, hits: [], sentHits: [], penaltyAsks: [], canTypePenalty: false }
 
 // Anyone on the channel can send anything, so every roll is checked and rebuilt.
 // Each kind has its own event and check, and all share one feed.
-const CHECKS = { [ROLL_EVENT]: cleanCombatRoll, [DAMAGE_EVENT]: cleanDamageRoll }
+const CHECKS = { [ROLL_EVENT]: cleanCombatRoll, [DAMAGE_EVENT]: cleanDamageRoll, [SHOT_EVENT]: cleanShot }
 
 // ── ONE SHARED CHANNEL PER CAMPAIGN ───────────────────────────────────────────
 // supabase.channel() returns the existing channel for a repeated topic, even one
@@ -63,6 +69,7 @@ function getStore(campaignId) {
       // ignores lists sent by anyone else
       ownsTargets: saved !== null,
       pendingAsk: null, // the GM's open request: { id, timer, finish }
+      pendingPenalty: null, // the player's open request: { id, finish }
       npcAsks: new Map(), // the player's open requests for an NPC's roll: id -> finish(defender)
       hitChecks: new Map(), // the GM's open checks: hit id -> finish(isOnline)
       handledHits: new Map(), // the player's finished hits: hit id -> outcome
@@ -234,6 +241,61 @@ function receiveNpcRoll(store, payload) {
   if (answer) store.npcAsks.get(answer.id)?.(answer.defender)
 }
 
+// ── ASKING THE GM FOR A SHOT'S PENALTY ────────────────────────────────────────
+
+// Player: resolves to the penalty from whoever gives it first, or null if cancelled
+function askPenalty(store, request) {
+  cancelPenalty(store)
+  const ask = cleanPenaltyAsk({ ...request, id: newId() })
+  return new Promise(resolve => {
+    const letPlayerType = () => {
+      if (store.pendingPenalty?.finish === finish) update(store, { canTypePenalty: true })
+    }
+    const finish = (penalty, isFromGm = false) => {
+      if (store.pendingPenalty?.finish !== finish) return
+      clearTimeout(timer)
+      store.pendingPenalty = null
+      update(store, { canTypePenalty: false })
+      if (!isFromGm && ask) send(store, PENALTY_CANCEL_EVENT, { id: ask.id }) // close the GM's pop-up
+      resolve(penalty)
+    }
+    const timer = setTimeout(letPlayerType, SEEN_TIMEOUT_MS)
+    store.pendingPenalty = { id: ask?.id, finish }
+    if (!ask || store.ownsTargets) letPlayerType() // the GM doesn't wait for themselves
+    if (ask) send(store, ASK_PENALTY_EVENT, ask).then(isSent => { if (!isSent) letPlayerType() })
+  })
+}
+
+function cancelPenalty(store) {
+  store.pendingPenalty?.finish(null)
+}
+
+// GM
+function receivePenaltyAsk(store, payload) {
+  const ask = cleanPenaltyAsk(payload)
+  const { penaltyAsks } = store.snapshot
+  if (ask && !penaltyAsks.some(a => a.id === ask.id)) update(store, { penaltyAsks: [...penaltyAsks, ask].slice(-MAX_ROLLS) })
+}
+
+function closePenaltyAsk(store, id) {
+  const { penaltyAsks } = store.snapshot
+  if (penaltyAsks.some(a => a.id === id)) update(store, { penaltyAsks: penaltyAsks.filter(a => a.id !== id) })
+}
+
+// Resolves to true if it was sent
+async function answerPenalty(store, id, penalty) {
+  const isSent = await send(store, PENALTY_EVENT, { id, penalty })
+  if (isSent) closePenaltyAsk(store, id)
+  return isSent
+}
+
+function receivePenalty(store, payload) {
+  const answer = cleanPenaltyAnswer(payload)
+  if (!answer) return
+  closePenaltyAsk(store, answer.id) // the GM answered in another tab
+  if (store.pendingPenalty?.id === answer.id) store.pendingPenalty.finish(answer.penalty, true)
+}
+
 // ── APPLYING NPC DAMAGE ───────────────────────────────────────────────────────
 // Whoever has the character open must save the damage. The app saves whole characters,
 // so if the GM saved it, the player's next change would undo it.
@@ -342,6 +404,10 @@ function openChannel(store) {
     .on('broadcast', { event: HIT_CANCEL_EVENT }, ({ payload }) => closeHit(store, payload?.id))
     .on('broadcast', { event: ASK_NPC_EVENT }, ({ payload }) => receiveNpcAsk(store, payload))
     .on('broadcast', { event: NPC_ROLL_EVENT }, ({ payload }) => receiveNpcRoll(store, payload))
+    .on('broadcast', { event: SHOT_EVENT }, ({ payload }) => receiveRoll(store, SHOT_EVENT, payload))
+    .on('broadcast', { event: ASK_PENALTY_EVENT }, ({ payload }) => receivePenaltyAsk(store, payload))
+    .on('broadcast', { event: PENALTY_EVENT }, ({ payload }) => receivePenalty(store, payload))
+    .on('broadcast', { event: PENALTY_CANCEL_EVENT }, ({ payload }) => closePenaltyAsk(store, payload?.id))
     .subscribe((status) => {
       if (store.channel !== channel) return
       const isLive = status === 'SUBSCRIBED'
@@ -424,7 +490,11 @@ export function useCampaignRolls(campaignId) {
     if (campaignId) shareRoll(campaignId, DAMAGE_EVENT, character, result)
   }, [campaignId])
 
-  return { rolls, status, shareRoll: share, shareDamage }
+  const shareShot = useCallback((character, result) => {
+    if (campaignId) shareRoll(campaignId, SHOT_EVENT, character, result)
+  }, [campaignId])
+
+  return { rolls, status, shareRoll: share, shareDamage, shareShot }
 }
 
 // Only the GM's list should call setTargets: it makes this browser the owner
@@ -436,6 +506,29 @@ export function useCampaignTargets(campaignId) {
   }, [campaignId])
 
   return { targets: targetList.targets, status, isSaved: targetsSaved, isSent: targetsSent, setTargets: set }
+}
+
+// Player's side of a shot's penalty. canType: the GM hasn't answered, so the player can give it.
+// Without a campaign there is nobody to ask, so a store that never connects is used.
+export function useAskPenalty(campaignId) {
+  const { canTypePenalty } = useCampaignSnapshot(campaignId)
+  const key = campaignId || 'none'
+
+  const ask = useCallback((request) => askPenalty(getStore(key), request), [key])
+  const give = useCallback((penalty) => getStore(key).pendingPenalty?.finish(penalty), [key])
+  const cancel = useCallback(() => cancelPenalty(getStore(key)), [key])
+
+  return { canType: canTypePenalty || !campaignId, askPenalty: ask, givePenalty: give, cancelPenalty: cancel }
+}
+
+// GM's side: shots waiting for a penalty, oldest first
+export function usePenaltyAsks(campaignId) {
+  const { penaltyAsks } = useCampaignSnapshot(campaignId)
+
+  const answer = useCallback((id, penalty) => answerPenalty(getStore(campaignId), id, penalty), [campaignId])
+  const close = useCallback((id) => closePenaltyAsk(getStore(campaignId), id), [campaignId])
+
+  return { asks: penaltyAsks, answerPenalty: answer, closePenalty: close }
 }
 
 // Player's side. Resolves to an NPC's roll made by the GM's app, or null if it didn't answer.

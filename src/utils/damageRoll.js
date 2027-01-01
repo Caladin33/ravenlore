@@ -262,9 +262,10 @@ export function chooseLocation(progress, location, roll = rollDie) {
 const signed = (value) => (value < 0 ? `- ${-value}` : `+ ${value}`)
 
 // "2d8 (3 + 6) + 4 weapon + 16 from 1 crit"
-export function damageText({ damage, crits }) {
+// marginName: what the bonus for winning well is called, 'MoV' or 'Hit Surplus'
+export function damageText({ damage, crits }, marginName = 'MoV') {
   const parts = [
-    [damage.weapon, 'weapon'], [damage.mov, 'MoV'], [damage.stone, 'Stone Stance'], [damage.extra, 'extra'],
+    [damage.weapon, 'weapon'], [damage.mov, marginName], [damage.stone, 'Stone Stance'], [damage.extra, 'extra'],
     [damage.committed, 'Committed Strikes'], [damage.ferocity, 'Ferocity'],
     [damage.crits, `from ${crits.total} crit${crits.total === 1 ? '' : 's'}`],
   ]

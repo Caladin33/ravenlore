@@ -8,6 +8,7 @@ import { LIMIT_CHOICES, loadNpcLimits, saveNpcLimit } from '../utils/gmAdjust'
 import { MAX_TARGETS, blankTarget, copyTarget } from '../utils/targets'
 import ConfirmModal from './ConfirmModal'
 import NpcAttack, { HitStatus } from './NpcAttack'
+import PenaltyPrompt from './PenaltyPrompt'
 import TargetEditor from './TargetEditor'
 
 const box = {
@@ -196,6 +197,7 @@ export default function TargetManager({ campaignId, title = 'Targets', character
         )
       })}
 
+      <PenaltyPrompt campaignId={campaignId} />
       {deleting && (
         <ConfirmModal message={`Delete ${deleting.name} from your targets?`} confirmLabel="Delete" dangerous
           onConfirm={remove} onCancel={() => setDeleting(null)} />
