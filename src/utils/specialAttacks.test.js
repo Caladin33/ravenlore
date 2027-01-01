@@ -5,7 +5,7 @@ import {
 } from './combatRoll.js'
 import { LOCATIONS, chooseLocation, cleanDamageRoll, damageText, outcomeLines, resolveDamage, rollDamage } from './damageRoll.js'
 import { cleanNpcAnswer, cleanNpcAsk, limitMargin } from './gmAdjust.js'
-import { defenseTactics, pushText, specialAttacks } from './specialAttacks.js'
+import { defenseTactics, pushText, rangedSpecials, specialAttacks } from './specialAttacks.js'
 
 const weapon = (name, weaponClass, mark = 'none') => ({
   name, slotLabel: name, weaponClass, mark, combatDie: 'd10', damageDie: '1d8', expertise: 5, damage: 2, precision: 4,
@@ -262,4 +262,20 @@ test('shared rolls keep the tactic, and work out its effect instead of trusting 
   assert.equal(cleanNpcAsk({ id: 'a', npcId: 'n', attacker: evades }), null)
   assert.equal(cleanNpcAnswer({ id: 'a', defender: evades }), null)
   assert.equal(cleanNpcAsk({ id: 'a', npcId: 'n', attacker: side(3, FEND_OFF) }).attacker.tactic, FEND_OFF)
+})
+
+// ── RANGED ────────────────────────────────────────────────────────────────────
+test('ranged special attacks depend on the weapon and its mark', () => {
+  const SHOTS = { 'Aimed Shot': 1, 'Rapid Fire': 3, Overdraw: 1, 'Sky Shot': 1 }
+  const ranged = (weaponClass, mark = 'none') => ({ name: weaponClass, weaponClass, mark })
+  const can = (...weapons) => rangedSpecials(fighter(SHOTS), { ranged: weapons }).usable.map(({ name }) => name)
+  assert.deepEqual(can(ranged('Bow')), ['Aimed Shot', 'Rapid Fire', 'Overdraw'])
+  assert.deepEqual(can(ranged('Crossbow', 'falcon')), ['Aimed Shot', 'Rapid Fire', 'Sky Shot'])
+  assert.deepEqual(can(ranged('Thrown', 'eagle')), ['Aimed Shot', 'Rapid Fire'])
+  for (const mark of ['falcon', 'raven', 'eagle']) assert.ok(can(ranged('Bow', mark)).includes('Sky Shot'), mark)
+  for (const mark of ['none', 'sparrow', 'made up', undefined]) assert.ok(!can(ranged('Bow', mark)).includes('Sky Shot'), String(mark))
+  assert.deepEqual(can(), [])
+  const { usable, unusable } = rangedSpecials(fighter({ Overdraw: 1, 'Rapid Fire': '2' }), { ranged: [ranged('Thrown')] })
+  assert.deepEqual([usable[0].rank, usable[0].weapons.length, unusable], [2, 1, ['Overdraw']])
+  assert.deepEqual(rangedSpecials({}, { ranged: [ranged('Bow')] }), { usable: [], unusable: [] })
 })

@@ -4,8 +4,8 @@ import { readFileSync } from 'node:fs'
 import { rollDamage } from './damageRoll.js'
 import { lowerRoll, lowerTotals, pickPart, replayDamage } from './gmAdjust.js'
 import {
-  AIMED_ACTIONS, SHOT_ACTIONS, cleanPenaltyAnswer, cleanPenaltyAsk, cleanShot, rangedBonuses, rollShot, shotDamage,
-  targetingSkills, windPenaltyFor, withHitRoll,
+  AIMED_ACTIONS, AIMED_SHOT, OVERDRAW, RAPID_FIRE, SKY_SHOT, actionsFor, cleanPenaltyAnswer, cleanPenaltyAsk, cleanShot, overdrawText, rangedBonuses, rollShot,
+  shotDamage, targetingSkills, windPenaltyFor, withHitRoll,
 } from './rangedRoll.js'
 import { blankTarget } from './targets.js'
 
@@ -48,7 +48,7 @@ test('one action rolls one die, and actions outside the range are refused', () =
   assert.equal(shoot([10]).surplus, 2)
   assert.equal(shoot([10]).isCrit, false)
   for (const actions of [0, 7, 2.5]) assert.throws(() => rollShot({ slot: bow, actions }), RangeError)
-  for (const actions of [3, 9]) assert.throws(() => rollShot({ slot: bow, actions, aimed: true }), RangeError)
+  for (const actions of [3, 9]) assert.throws(() => rollShot({ slot: bow, actions, special: AIMED_SHOT }), RangeError)
   assert.throws(() => rollShot({ slot: bow, actions: 3, penalty: 1.5 }), RangeError)
   assert.throws(() => rollShot({ slot: null, actions: 3 }), /ranged weapon/)
   assert.throws(() => rollShot({ slot: { name: 'Odd', error: 'Weapon not found' }, actions: 3 }), /ranged weapon/)
@@ -57,17 +57,17 @@ test('one action rolls one die, and actions outside the range are refused', () =
 test('a crit needs every kept die at its highest', () => {
   assert.equal(shoot([10, 2, 10]).isCrit, true)
   assert.equal(shoot([10, 9, 9]).isCrit, false)
-  assert.equal(shoot([10, 10, 9, 1], { aimed: true }).isCrit, false)
-  assert.equal(shoot([10, 10, 1, 10], { aimed: true }).isCrit, true)
+  assert.equal(shoot([10, 10, 9, 1], { special: AIMED_SHOT }).isCrit, false)
+  assert.equal(shoot([10, 10, 1, 10], { special: AIMED_SHOT }).isCrit, true)
 })
 
 test('an Aimed Shot keeps three dice', () => {
   for (let actions = AIMED_ACTIONS.min; actions <= AIMED_ACTIONS.max; actions++) {
-    const shot = rollShot({ slot: bow, actions, aimed: true })
+    const shot = rollShot({ slot: bow, actions, special: AIMED_SHOT })
     assert.equal(shot.dice.length, actions)
     assert.equal(kept(shot).length, 3)
   }
-  assert.equal(shoot([5, 8, 1, 6], { aimed: true }).total, 26)
+  assert.equal(shoot([5, 8, 1, 6], { special: AIMED_SHOT }).total, 26)
 })
 
 // ── WEAPON BONUSES ────────────────────────────────────────────────────────────
@@ -153,9 +153,9 @@ const finish = (setup) => {
 
 test('every real shot passes the check unchanged', () => {
   for (let i = 0; i < 3000; i++) {
-    const aimed = i % 3 === 0
-    const range = aimed ? AIMED_ACTIONS : SHOT_ACTIONS
-    const shot = rollShot({ slot: bow, aimed, actions: range.min + i % (range.max - range.min + 1), penalty: i % 9 - 2, windPenalty: i % 2 })
+    const special = [null, AIMED_SHOT, RAPID_FIRE, OVERDRAW, SKY_SHOT][i % 5]
+    const range = actionsFor(special)
+    const shot = rollShot({ slot: bow, special, bonus: special === RAPID_FIRE ? 1 + i % 4 : 0, actions: range.min + i % (range.max - range.min + 1), penalty: i % 9 - 2, windPenalty: i % 2 })
     const rear = i % 4 === 0
     const hands = shot.isHit ? finish(shotDamage({ slot: bow, shot, target, rear })) : []
     const clean = share(shot, hands, { rear })
@@ -178,8 +178,8 @@ test('a shared shot is worked out again, and bad ones are refused', () => {
   assert.equal(share(shot, [hands[0], hands[0]]), null)
   assert.equal(share(shot, [{ ...hands[0], crits: { ...hands[0].crits, rolled: 3 } }]), null, 'crits that weren\'t rolled')
   for (const bad of [
-    { dice: [] }, { dice: [{ value: 11 }] }, { penalty: 1.5 }, { penalty: 500 }, { windPenalty: -1 }, { aimed: 'yes' },
-    { aimed: true }, { combatDie: 'x' }, { expertise: null }, { id: '' }, { rear: 1 },
+    { dice: [] }, { dice: [{ value: 11 }] }, { penalty: 1.5 }, { penalty: 500 }, { windPenalty: -1 },
+    { special: AIMED_SHOT }, { special: RAPID_FIRE }, { special: OVERDRAW }, { combatDie: 'x' }, { expertise: null }, { id: '' }, { rear: 1 },
   ]) assert.equal(share({ ...shot, ...bad }, hands, 'rear' in bad ? bad : {}), null, JSON.stringify(bad))
   for (const bad of [null, undefined, 'shot', {}]) assert.equal(cleanShot(bad), null)
 })
@@ -190,11 +190,67 @@ test('checks penalty requests and answers', () => {
   assert.deepEqual(targetingSkills({}), [])
 
   const ask = { id: 'a', character: 'Joe', weapon: 'Longbow', target: 'Goblin 3', windPenalty: 1, skills }
-  assert.deepEqual(cleanPenaltyAsk({ ...ask, extra: 1 }), ask)
+  assert.deepEqual(cleanPenaltyAsk({ ...ask, extra: 1 }), { ...ask, special: null })
+  assert.equal(cleanPenaltyAsk({ ...ask, special: SKY_SHOT }).special, SKY_SHOT)
+  assert.equal(cleanPenaltyAsk({ ...ask, special: 'Win' }).special, null)
   assert.deepEqual(cleanPenaltyAsk({ ...ask, skills: [{ name: 'Win', rank: 9 }, null, { name: 'Targeting: Cover', rank: 'x' }] }).skills, [])
   for (const bad of [null, {}, { ...ask, weapon: '' }, { ...ask, character: 5 }, { ...ask, windPenalty: -1 }, { ...ask, skills: null }]) {
     assert.equal(cleanPenaltyAsk(bad), null)
   }
   assert.deepEqual(cleanPenaltyAnswer({ id: 'a', penalty: 0, extra: 1 }), { id: 'a', penalty: 0 })
   for (const bad of [null, {}, { id: 'a' }, { id: 'a', penalty: '3' }, { id: 'a', penalty: 100 }, { penalty: 1 }]) assert.equal(cleanPenaltyAnswer(bad), null)
+})
+
+// ── SPECIAL ATTACKS ───────────────────────────────────────────────────────────
+const damageOf = (shot, { slot = bow, against = target, ...more } = {}) => {
+  const { progress } = replayDamage(shotDamage({ slot, shot, target: against, ...more }), {}, () => 5)
+  return progress.results[0] ?? progress.waiting
+}
+
+test('Rapid Fire rolls one die and adds its rank to hit', () => {
+  for (let rank = 1; rank <= 4; rank++) {
+    const shot = shoot([9], { special: RAPID_FIRE, bonus: rank })
+    assert.deepEqual([shot.total, shot.expertise, shot.bonus, shot.surplus, shot.isCrit], [16 + rank, 7, rank, 1 + rank, false])
+  }
+  assert.equal(shoot([10], { special: RAPID_FIRE, bonus: 4 }).isCrit, false, 'one die can\'t crit, as with any one-action shot')
+  for (const actions of [0, 2, 3]) assert.throws(() => rollShot({ slot: bow, actions, special: RAPID_FIRE }), RangeError)
+})
+
+test('Overdraw adds 1 damage for each Hit Surplus, and only 7s that count damage the bow', () => {
+  const plain = shoot([9, 8, 2], { penalty: 2 })
+  const over = shoot([9, 8, 2], { penalty: 2, special: OVERDRAW })
+  assert.equal(over.surplus, 7)
+  assert.equal(damageOf(over).damage.total, damageOf(plain).damage.total + 7)
+  assert.deepEqual([damageOf(over).special, damageOf(over).damage.special], [OVERDRAW, 7])
+
+  const text = (values, special = OVERDRAW) => overdrawText(shoot(values, { special }))
+  assert.equal(text([9, 8, 7]), '', 'a dropped 7 is safe')
+  assert.match(text([9, 7, 3]), /string/)
+  assert.match(text([7, 7, 7]), /cracks/)
+  assert.match(text([7]), /string/)
+  assert.match(overdrawText(shoot([7, 1], { penalty: 50, special: OVERDRAW })), /string/, 'a miss counts too')
+  assert.equal(text([7, 7], null), '')
+})
+
+test('Sky Shot adds 10 Precision, 25 at most', () => {
+  const shot = shoot([8, 2], { special: SKY_SHOT }) // Hit Surplus 2, which adds 1
+  const precision = (own) => damageOf(shot, { slot: { ...bow, precision: own } }).precision
+  assert.deepEqual([-4, 0, 10, 13, 14, 15, 30].map(precision), [7, 11, 21, 24, 25, 25, 25])
+  assert.equal(damageOf(shot).damage.special, 0)
+})
+
+test('shared special shots can\'t claim what the dice don\'t give', () => {
+  const share = (shot, hands) => cleanShot({ id: 'a', character: 'Kara', target: 'Goblin 3', rear: false, ...shot, hands })
+  const over = shoot([9, 8], { special: OVERDRAW })
+  const near = { ...target, evasion: 19 } // never lands on "Anywhere"
+  const hand = damageOf(over, { against: near })
+  assert.equal(share(over, [hand]).special, OVERDRAW)
+  assert.equal(share({ ...over, special: null }, [hand]), null, 'bonus without Overdraw')
+  assert.equal(share(over, [{ ...hand, damage: { ...hand.damage, special: 50, total: 99 } }]), null)
+  const rapid = shoot([2], { special: RAPID_FIRE, bonus: 3 })
+  assert.deepEqual([share(rapid, []).bonus, share(rapid, []).total], [3, 12])
+  assert.equal(share({ ...rapid, bonus: -1 }, []), null)
+  const miss = shoot([1, 1])
+  assert.equal(share({ ...miss, bonus: 40 }, []).bonus, 0, 'only Rapid Fire has a bonus')
+  assert.equal(share({ ...miss, special: 'Win' }, []).special, null)
 })

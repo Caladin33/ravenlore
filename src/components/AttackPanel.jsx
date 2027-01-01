@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { heldWeapons } from '../utils/equipment'
-import { specialAttacks } from '../utils/specialAttacks'
+import { rangedSpecials, specialAttacks } from '../utils/specialAttacks'
 import CombatRoller from './CombatRoller'
 import RangedRoller from './RangedRoller'
 import RollFeed from './RollFeed'
@@ -24,7 +24,10 @@ export default function AttackPanel({ character, stats, ferocity }) {
   const [targetChoice, setTargetChoice] = useState({ id: '', custom: null, isExtra: false })
 
   const held = heldWeapons(character, stats)
-  const { usable, unusable } = specialAttacks(character, held)
+  const melee = specialAttacks(character, held)
+  const shots = rangedSpecials(character, held)
+  const usable = [...melee.usable, ...shots.usable]
+  const unusable = [...melee.unusable, ...shots.unusable]
   const attacks = [
     { key: 'combat', name: 'Combat', isActive: held.isSet && held.canFight },
     { key: 'ranged', name: 'Ranged Attack', isActive: held.isSet && held.ranged.length > 0 },
@@ -53,7 +56,7 @@ export default function AttackPanel({ character, stats, ferocity }) {
               <button key={name} type="button" aria-pressed={special?.name === name} onClick={() => setSpecialName(name)}
                 style={{ ...choiceButton, ...buttonLook(true, special?.name === name), flex: 'none', textAlign: 'left', letterSpacing: 0 }}>
                 {name}
-                <span style={{ color: 'var(--text2)', fontSize: '.82rem' }}> · {summary} · {cost === 0 ? 'free' : `costs ${cost} action${cost === 1 ? '' : 's'}`}</span>
+                <span style={{ color: 'var(--text2)', fontSize: '.82rem' }}> · {summary}{cost !== undefined && ` · ${cost === 0 ? 'free' : `costs ${cost} action${cost === 1 ? '' : 's'}`}`}</span>
               </button>
             ))}
           </div>
@@ -66,7 +69,10 @@ export default function AttackPanel({ character, stats, ferocity }) {
         <CombatRoller key={loadout} character={character} stats={stats} held={held} ferocity={ferocity}
           targetChoice={targetChoice} onTargetChoice={setTargetChoice} />
       )}
-      {special && (
+      {special?.weapons && (
+        <RangedRoller key={`${special.name} ${loadout}`} character={character} held={held} special={special} targetChoice={targetChoice} onTargetChoice={setTargetChoice} />
+      )}
+      {special && !special.weapons && (
         <CombatRoller key={`${special.name} ${loadout}`} character={character} stats={stats} held={held} ferocity={ferocity} special={special}
           targetChoice={targetChoice} onTargetChoice={setTargetChoice} />
       )}

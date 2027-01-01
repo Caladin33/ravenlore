@@ -1,4 +1,5 @@
 import { useCampaignRolls } from '../utils/campaignRolls'
+import { overdrawText } from '../utils/rangedRoll'
 import { pushText } from '../utils/specialAttacks'
 import { DamageHand } from './DamageRoller'
 
@@ -44,7 +45,7 @@ function FeedShot({ shot }) {
     <>
       <div style={{ display: 'flex', gap: 10, justifyContent: 'space-between', alignItems: 'baseline' }}>
         <span style={{ minWidth: 0, overflowWrap: 'anywhere', color: 'var(--text3)', fontSize: '.78rem' }}>
-          {shot.combatDie}: {kept.join(' + ')} {shot.expertise < 0 ? '-' : '+'} {Math.abs(shot.expertise)}
+          {shot.combatDie}: {kept.join(' + ')} {shot.expertise < 0 ? '-' : '+'} {Math.abs(shot.expertise)}{shot.bonus > 0 && ` + ${shot.bonus}`}
           {' · '}{shot.penalty < 0 ? `Bonus ${-shot.penalty}` : `Penalty ${shot.penalty}`}{shot.windPenalty > 0 ? ` · Wind ${shot.windPenalty}` : ''}
         </span>
         <span style={{ flexShrink: 0, fontWeight: 700, color: shot.isHit ? '#5cb85c' : '#ff6b5e' }}>
@@ -53,6 +54,7 @@ function FeedShot({ shot }) {
         </span>
       </div>
       {shot.hands.map(hand => <DamageHand key={hand.hand} hand={hand} targetName={shot.target} marginName="Hit Surplus" compact />)}
+      {overdrawText(shot) && <div style={{ color: '#ff9f43' }}>{overdrawText(shot)}</div>}
     </>
   )
 }
@@ -123,7 +125,7 @@ export default function RollFeed({ campaignId, title = 'Campaign Rolls' }) {
                   <span style={{ color: 'var(--text)', fontSize: '.88rem', overflowWrap: 'anywhere' }}>{roll.character}</span>
                   {roll.kind === 'shot' ? (
                     <>
-                      <span style={{ overflowWrap: 'anywhere' }}>shoots {roll.label} at {roll.target}{roll.rear ? ', from the rear' : ''}{roll.aimed ? ' (Aimed Shot)' : ''}</span>
+                      <span style={{ overflowWrap: 'anywhere' }}>shoots {roll.label} at {roll.target}{roll.rear ? ', from the rear' : ''}{roll.special && ` (${roll.special})`}</span>
                       <span>{roll.dice.length} action{roll.dice.length === 1 ? '' : 's'}</span>
                     </>
                   ) : roll.kind === 'damage' ? (

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { usePenaltyAsks } from '../utils/campaignRolls'
-import { PENALTY_RANGE } from '../utils/rangedRoll'
+import { PENALTY_RANGE, SKY_SHOT } from '../utils/rangedRoll'
 
 const field = {
   width: 90, background: 'var(--bg2)', border: '1px solid var(--border)', color: 'var(--text)',
@@ -41,7 +41,7 @@ export function PenaltyForm({ label, submitLabel, onSubmit, isBusy = false, take
 
 function Prompt({ ask, waiting, answerPenalty, closePenalty }) {
   const [status, setStatus] = useState('open') // 'open' | 'sending' | 'failed'
-  const question = `${ask.character} shoots ${ask.weapon} at ${ask.target}, penalty?`
+  const question = `${ask.character} shoots ${ask.weapon} at ${ask.target}${ask.special ? ` (${ask.special})` : ''}, penalty?`
 
   const answer = async (penalty) => {
     setStatus('sending')
@@ -59,6 +59,9 @@ function Prompt({ ask, waiting, answerPenalty, closePenalty }) {
         <button type="button" onClick={() => answer(0)} disabled={status === 'sending'} style={button}>No penalty</button>
         <button type="button" onClick={() => closePenalty(ask.id)} title="Close this without answering. The player can type the penalty." style={button}>Close</button>
       </PenaltyForm>
+      {ask.special === SKY_SHOT && (
+        <div style={{ ...small, color: 'var(--gold2)' }}>Sky Shot: count one range further in your number. It can't reach a target already at this weapon's longest range.</div>
+      )}
       {ask.skills.length > 0 && (
         <div style={small}>{ask.character} has {ask.skills.map(({ name, rank }) => `${name} ${rank}`).join(', ')}. Allow for {ask.skills.length === 1 ? 'it' : 'these'} in your number.</div>
       )}

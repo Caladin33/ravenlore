@@ -1,14 +1,16 @@
-// Special attacks declared before a melee combat roll.
+// Special attacks for combat rolls and shots.
 // Pure functions: they say who can use each attack, what it costs and what it changes.
 // The rules come from the skill descriptions in data/martialSkills.json.
 import { DESPERATE_EVASION, DESPERATE_MOV, FEND_OFF, FEND_OFF_BONUS, SHIELD_SLOT } from './combatRoll.js'
 import { COMMITTED_STRIKES_WEAPONS } from './damageRoll.js'
+import { AIMED_ACTIONS, AIMED_SHOT, OVERDRAW, RAPID_FIRE, SKY_SHOT, SKY_SHOT_PRECISION } from './rangedRoll.js'
 
 export const MAX_PUSH_FEET = 10
 
 // Each mark includes the ones before it
 const MARKS = ['none', 'fox', 'serpent', 'tiger', 'heron']
-const hasMark = (slot, mark) => MARKS.indexOf(slot.mark) >= MARKS.indexOf(mark)
+const RANGED_MARKS = ['none', 'sparrow', 'falcon', 'raven', 'eagle']
+const hasMark = (slot, mark, marks = MARKS) => marks.indexOf(slot.mark) >= marks.indexOf(mark)
 
 const QUICK_OR_LIGHT = ['Quick', 'Light']
 
@@ -59,6 +61,17 @@ const ATTACKS = {
 const rankOf = (character, name) =>
   parseInt(character.martialSkills?.[name]?.rank) || parseInt(character.selfImprovementSkills?.[name]?.rank) || 0
 
+// Ranged ones. fits: which weapons can use it. What they do is in rangedRoll.js.
+const SHOTS = {
+  [AIMED_SHOT]: { fits: () => true, summary: () => `Keeps the best three dice. ${AIMED_ACTIONS.min} to ${AIMED_ACTIONS.max} actions, at least two saved from last turn` },
+  [RAPID_FIRE]: { fits: () => true, summary: (rank) => `One action and one die, +${rank} to hit` },
+  [OVERDRAW]: { fits: (slot) => slot.weaponClass === 'Bow', summary: () => '+1 damage per Hit Surplus, but a 7 can damage the bow' },
+  [SKY_SHOT]: {
+    fits: (slot) => ['Bow', 'Crossbow'].includes(slot.weaponClass) && hasMark(slot, 'falcon', RANGED_MARKS),
+    summary: () => `+${SKY_SHOT_PRECISION} Precision, 25 at most. Counts as one range further, so not at your longest range`,
+  },
+}
+
 // The special attacks a character knows, sorted by whether they can be used with what is held.
 // held: what heldWeapons() returns
 // Returns { usable: [{ name, cost, summary, isDefense, main, offhand }], unusable: [name] }
@@ -79,6 +92,18 @@ export function specialAttacks(character, held) {
     else unusable.push(name)
   }
   return { usable, unusable }
+}
+
+// The same for shots: { usable: [{ name, summary, rank, weapons (the ones it works with) }], unusable: [name] }
+export function rangedSpecials(character, held) {
+  const known = Object.entries(SHOTS).map(([name, { fits, summary }]) => {
+    const rank = rankOf(character, name)
+    return { name, summary: summary(rank), rank, weapons: held.ranged.filter(fits) }
+  }).filter(({ rank }) => rank > 0)
+  return {
+    usable: known.filter(({ weapons }) => weapons.length > 0),
+    unusable: known.filter(({ weapons }) => weapons.length === 0).map(({ name }) => name),
+  }
 }
 
 // What a character can use when they are attacked: [{ name, summary }]
