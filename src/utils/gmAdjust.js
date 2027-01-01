@@ -3,6 +3,7 @@
 // other. Nothing here is ever sent: only the finished roll is.
 import { cleanSide, dieSides, marginOfVictory, rollCombat, rollDie, rollHand } from './combatRoll.js'
 import { LOCATIONS, chooseLocation, rollDamage } from './damageRoll.js'
+import { withHitRoll } from './rangedRoll.js'
 import { npcSlots } from './targets.js'
 
 // ── COMBAT ROLL ───────────────────────────────────────────────────────────────
@@ -63,6 +64,13 @@ export function limitMargin(npcRoll, opponentRoll, limit, roll = rollDie) {
     return lowerRoll(hand, Math.max(lowerTotals(hand).at(-1), total), roll)
   })
   return { ...npcRoll, hands }
+}
+
+// The same for a shot, whose margin is its Hit Surplus. A limit of 0 can still hit.
+export function limitShot(shot, limit, roll = rollDie) {
+  if (limit === null || shot.surplus <= limit) return shot
+  const total = shot.total - shot.surplus + (limit > 1 ? roll(limit) : limit)
+  return withHitRoll(shot, lowerRoll(shot, Math.max(lowerTotals(shot).at(-1), total), roll))
 }
 
 // An NPC's roll when a character attacks it

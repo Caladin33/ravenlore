@@ -1,8 +1,8 @@
 import { useState } from 'react'
 import { LOCATIONS } from '../utils/damageRoll'
 import {
-  ACTIONS_RANGE, HAND_DICE, HAND_FIELDS, MAX_LEVEL, MAX_NAME_LENGTH, NPC_TYPES, PART_RANGE, RATE_FIELDS, RATE_RANGE,
-  TARGET_FIELDS, blankAttack, blankHand, npcTarget,
+  ACTIONS_RANGE, HAND_DICE, HAND_FIELDS, MAX_LEVEL, MAX_NAME_LENGTH, NPC_TYPES, PART_RANGE, RANGED_FIELDS, RANGED_RATE_FIELDS, RATE_FIELDS, RATE_RANGE,
+  TARGET_FIELDS, blankAttack, blankHand, blankRanged, npcTarget,
 } from '../utils/targets'
 
 const label = {
@@ -34,14 +34,18 @@ const toForm = (target) => ({
   breaches: mapValues(target.breaches, String),
   attack: target.attack && attackToForm(target.attack),
 })
-const attackToForm = ({ main, offhand, ...shared }) => ({
+const attackToForm = ({ main, offhand, ranged, ...shared }) => ({
   ...mapValues(shared, String), main: mapValues(main, String), offhand: offhand && mapValues(offhand, String),
+  ranged: ranged && mapValues(ranged, String),
 })
-const formToAttack = ({ main, offhand, ...shared }) => ({
+const formToAttack = ({ main, offhand, ranged, ...shared }) => ({
   ...mapValues(shared, Number), main: formToHand(main), offhand: offhand && formToHand(offhand),
+  ranged: ranged && formToHand(ranged, RANGED_FIELDS, RANGED_RATE_FIELDS),
 })
-const formToHand = (hand) => ({
-  ...hand, name: hand.name.trim(), ...Object.fromEntries(Object.keys(HAND_FIELDS).map(key => [key, toNumber(hand[key])])),
+const formToHand = (hand, fields = HAND_FIELDS, rates = {}) => ({
+  ...hand, name: hand.name.trim(),
+  ...Object.fromEntries(Object.keys(fields).map(key => [key, toNumber(hand[key])])),
+  ...Object.fromEntries(Object.keys(rates).map(key => [key, Number(hand[key])])),
 })
 const toNumber = (text) => (/^-?\d+$/.test(text.trim()) ? Number(text) : NaN)
 const isAllowed = (text, { min, max }) => {
@@ -49,12 +53,13 @@ const isAllowed = (text, { min, max }) => {
   return value >= min && value <= max
 }
 const isRate = (text) => /^\d(\.\d{1,2})?$/.test(text.trim())
-const isHandOk = (hand) => hand.name.trim() !== ''
+const isHandOk = (hand, fields = HAND_FIELDS) => hand.name.trim() !== ''
   && Object.entries(HAND_DICE).every(([key, { pattern }]) => pattern.test(hand[key]))
-  && Object.entries(HAND_FIELDS).every(([key, range]) => isAllowed(hand[key], range))
+  && Object.entries(fields).every(([key, range]) => isAllowed(hand[key], range))
 const isAttackOk = (attack) => isAllowed(attack.actions, ACTIONS_RANGE)
   && Object.keys(RATE_FIELDS).every(key => isRate(attack[key]))
   && isHandOk(attack.main) && (!attack.offhand || isHandOk(attack.offhand))
+  && (!attack.ranged || (isHandOk(attack.ranged, RANGED_FIELDS) && Object.keys(RANGED_RATE_FIELDS).every(key => isRate(attack.ranged[key]))))
 
 function NumberBox({ value, range, onChange, ariaLabel, placeholder, allowEmpty = false }) {
   const ok = (allowEmpty && value === '') || isAllowed(value, range)
@@ -65,7 +70,18 @@ function NumberBox({ value, range, onChange, ariaLabel, placeholder, allowEmpty 
   )
 }
 
-function HandFields({ hand, onChange }) {
+// values: what each rate is now, as typed
+function RateBoxes({ rates, values, onChange }) {
+  return Object.entries(rates).map(([key, rate]) => (
+    <label key={key}>
+      <span style={label}>{rate.label}</span>
+      <input type="number" step="0.05" min={RATE_RANGE.min} max={RATE_RANGE.max} value={values[key]} aria-invalid={!isRate(values[key])}
+        onChange={e => onChange({ [key]: e.target.value })} style={{ ...field, ...(isRate(values[key]) ? {} : invalid) }} />
+    </label>
+  ))
+}
+
+function HandFields({ hand, onChange, fields = HAND_FIELDS, rates = {} }) {
   const nameOk = hand.name.trim() !== ''
   return (
     <div style={statGrid}>
@@ -82,12 +98,13 @@ function HandFields({ hand, onChange }) {
             style={{ ...field, ...(pattern.test(hand[key]) ? {} : invalid) }} />
         </label>
       ))}
-      {Object.entries(HAND_FIELDS).map(([key, range]) => (
+      {Object.entries(fields).map(([key, range]) => (
         <label key={key}>
           <span style={label}>{range.label}</span>
           <NumberBox value={hand[key]} range={range} onChange={text => onChange({ [key]: text })} />
         </label>
       ))}
+      <RateBoxes rates={rates} values={hand} onChange={onChange} />
     </div>
   )
 }
@@ -101,13 +118,7 @@ function AttackFields({ attack, onChange }) {
           <span style={label}>Actions</span>
           <NumberBox value={attack.actions} range={ACTIONS_RANGE} onChange={text => onChange({ ...attack, actions: text })} />
         </label>
-        {Object.entries(RATE_FIELDS).map(([key, rate]) => (
-          <label key={key}>
-            <span style={label}>{rate.label}</span>
-            <input type="number" step="0.05" min={RATE_RANGE.min} max={RATE_RANGE.max} value={attack[key]} aria-invalid={!isRate(attack[key])}
-              onChange={e => onChange({ ...attack, [key]: e.target.value })} style={{ ...field, ...(isRate(attack[key]) ? {} : invalid) }} />
-          </label>
-        ))}
+        <RateBoxes rates={RATE_FIELDS} values={attack} onChange={change => onChange({ ...attack, ...change })} />
       </div>
       <div style={subhead}>Main hand</div>
       <HandFields hand={attack.main} onChange={change => setHand('main', change)} />
@@ -117,6 +128,12 @@ function AttackFields({ attack, onChange }) {
         Attacks with an offhand weapon
       </label>
       {attack.offhand && <HandFields hand={attack.offhand} onChange={change => setHand('offhand', change)} />}
+      <label style={checkRow}>
+        <input type="checkbox" checked={attack.ranged !== null}
+          onChange={e => onChange({ ...attack, ranged: e.target.checked ? mapValues(blankRanged(), String) : null })} />
+        Has a ranged weapon
+      </label>
+      {attack.ranged && <HandFields hand={attack.ranged} fields={RANGED_FIELDS} rates={RANGED_RATE_FIELDS} onChange={change => setHand('ranged', change)} />}
     </>
   )
 }

@@ -8,6 +8,7 @@ import { LIMIT_CHOICES, loadNpcLimits, saveNpcLimit } from '../utils/gmAdjust'
 import { MAX_TARGETS, blankTarget, copyTarget } from '../utils/targets'
 import ConfirmModal from './ConfirmModal'
 import NpcAttack, { HitStatus } from './NpcAttack'
+import NpcShoot from './NpcShoot'
 import PenaltyPrompt from './PenaltyPrompt'
 import TargetEditor from './TargetEditor'
 
@@ -38,15 +39,16 @@ function summary(target) {
   ].filter(Boolean).join(' · ')
 }
 
+const damageSummary = ({ damageDie, damage }) => `${damageDie}${damage === 0 ? '' : damage < 0 ? ` - ${-damage}` : ` + ${damage}`}`
+
 // "Right Dagger + Left Dagger · Exp 20 · 1d4 + 3 · 3 actions"
 function attackSummary({ attack }) {
   if (!attack) return 'No attack stats, so it can\'t fight back. Use Edit to add them.'
   const { main, offhand, actions } = attack
-  const bonus = main.damage === 0 ? '' : main.damage < 0 ? ` - ${-main.damage}` : ` + ${main.damage}`
   return [
     offhand ? `${main.name} + ${offhand.name}` : main.name,
     `Exp ${main.expertise}`,
-    `${main.damageDie}${bonus}`,
+    damageSummary(main),
     `${actions} action${actions === 1 ? '' : 's'}`,
   ].join(' · ')
 }
@@ -68,7 +70,7 @@ export default function TargetManager({ campaignId, title = 'Targets', character
   const { rolls } = useCampaignRolls(campaignId)
   const { sentHits, checkHit, applyHit: applySentHit, dismissHit, removeHit } = useSentHits(campaignId)
   const reload = useCallback(() => loadCharacters(campaignId), [campaignId, loadCharacters])
-  const [attacking, setAttacking] = useState(null) // the open attack panel: { id, mode, win }
+  const [attacking, setAttacking] = useState(null) // the open attack panel: { id, mode: 'combat' | 'damage' | 'shoot', win }
   const [usedWins, setUsedWins] = useState([]) // roll ids already sent to the Damage button
   const [editing, setEditing] = useState(null) // the target in the form
   const [deleting, setDeleting] = useState(null)
@@ -153,8 +155,13 @@ export default function TargetManager({ campaignId, title = 'Targets', character
               <div style={{ color: 'var(--gold2)', overflowWrap: 'anywhere' }}>{target.name}</div>
               <div style={{ color: 'var(--text3)', fontSize: '.78rem' }}>{summary(target)}</div>
               <div style={{ color: 'var(--text3)', fontSize: '.78rem', overflowWrap: 'anywhere' }}>{attackSummary(target)}</div>
+              {target.attack?.ranged && (
+                <div style={{ color: 'var(--text3)', fontSize: '.78rem', overflowWrap: 'anywhere' }}>
+                  Ranged: {target.attack.ranged.name} · To Hit {target.attack.ranged.marksmanship} · {damageSummary(target.attack.ranged)}
+                </div>
+              )}
               {target.attack && (
-                <label title="Quietly lowers this NPC's combat rolls against characters. Players can't see it."
+                <label title="Quietly lowers this NPC's combat rolls and shots against characters. Players can't see it."
                   style={{ display: 'inline-flex', alignItems: 'center', gap: 6, marginTop: 4, color: 'var(--text3)', fontSize: '.78rem' }}>
                   Win by at most
                   <select value={limits[target.id] ?? ''} aria-label={`${target.name} can win by at most`}
@@ -175,6 +182,10 @@ export default function TargetManager({ campaignId, title = 'Targets', character
                     style={{ ...smallButton, color: 'var(--gold2)', overflowWrap: 'anywhere', ...(win ? { border: '1px solid var(--gold)', background: 'rgba(201,168,76,.15)' } : {}) }}>
                     {win ? `Damage: ${win.name}, MoV ${win.mov}` : 'Damage'}
                   </button>
+                  {target.attack.ranged && (
+                    <button onClick={() => openAttack(target, 'shoot')} aria-label={`Shoot for ${target.name}`}
+                      style={{ ...smallButton, color: 'var(--gold2)' }}>Shoot</button>
+                  )}
                 </>
               )}
               <button onClick={() => setEditing(target)} aria-label={`Edit ${target.name}`} style={smallButton}>Edit</button>
@@ -185,7 +196,11 @@ export default function TargetManager({ campaignId, title = 'Targets', character
             </div>
           </div>
           {editing?.id === target.id && <div style={{ marginTop: 8 }}>{form}</div>}
-          {attacking?.id === target.id && target.attack && (
+          {attacking?.id === target.id && attacking.mode === 'shoot' && target.attack?.ranged && (
+            <NpcShoot npc={target} limit={limits[target.id] ?? null} campaignId={campaignId}
+              targets={targets} characters={characters} loadCharacters={reload} onClose={() => setAttacking(null)} />
+          )}
+          {attacking?.id === target.id && attacking.mode !== 'shoot' && target.attack && (
             <NpcAttack key={attacking.win?.rollId ?? ''} npc={target} mode={attacking.mode} win={attacking.win} limit={limits[target.id] ?? null} campaignId={campaignId}
               targets={targets} characters={characters} loadCharacters={reload} onClose={() => setAttacking(null)} />
           )}

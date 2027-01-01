@@ -41,6 +41,18 @@ export const RATE_FIELDS = {
   movPrecisionRate: { label: 'MoV precision rate' },
   movBypassRate:    { label: 'MoV bypass rate' },
 }
+// A ranged weapon, with the same names as calculate()'s ranged slots.
+// Crits come from the dice, so there is no crit number.
+export const RANGED_FIELDS = {
+  marksmanship: { label: 'To Hit', min: -99, max: 999 },
+  ...Object.fromEntries(['damage', 'precision', 'critDamage', 'breaches', 'armorBypass'].map(field => [field, HAND_FIELDS[field]])),
+}
+// How much each point of Hit Surplus adds
+export const RANGED_RATE_FIELDS = {
+  hsDamageRate:      { label: 'Surplus damage rate' },
+  hsPrecisionRate:   { label: 'Surplus precision rate' },
+  hsArmorBypassRate: { label: 'Surplus bypass rate' },
+}
 export const RATE_RANGE = { min: 0, max: 9.99 }
 export const ACTIONS_RANGE = { min: MIN_ACTIONS, max: MAX_ACTIONS }
 
@@ -73,7 +85,15 @@ export function blankHand(name = '') {
 export function blankAttack() {
   return {
     actions: DEFAULT_ACTIONS, movDamageRate: 0.25, movPrecisionRate: 0.5, movBypassRate: 0,
-    main: blankHand('Weapon'), offhand: null,
+    main: blankHand('Weapon'), offhand: null, ranged: null,
+  }
+}
+
+export function blankRanged(name = 'Bow') {
+  return {
+    name, combatDie: 'd10', damageDie: '1d8',
+    ...Object.fromEntries(Object.keys(RANGED_FIELDS).map(field => [field, 0])),
+    critDamage: 8, hsDamageRate: 0.5, hsPrecisionRate: 1, hsArmorBypassRate: 0,
   }
 }
 
@@ -83,6 +103,12 @@ export function npcSlots(target) {
   const { main, offhand, movDamageRate, movPrecisionRate, movBypassRate } = target.attack
   const slot = (hand) => hand && { ...hand, slotLabel: hand.name, movDamageRate, movPrecisionRate, movBypassRate }
   return { slots: [slot(main), slot(offhand), null, null, null], mainIndex: 0, offIndex: offhand ? 1 : null }
+}
+
+// The target's ranged weapon as rollShot() and shotDamage() expect it, or null
+export function npcRangedSlot(target) {
+  const ranged = target.attack?.ranged
+  return ranged ? { ...ranged, slotLabel: ranged.name } : null
 }
 
 // ── NPC TYPES ─────────────────────────────────────────────────────────────────
@@ -99,6 +125,7 @@ const fighter = (level) => Math.floor((level * 3) / 2) + 5 // expertise
 export const MAX_LEVEL = 99
 export const NPC_TYPES = {
   // weapons: main hand, then the offhand if it attacks
+  // ranged: for archers, who keep their attack stats for fighting up close
   beast: {
     label: 'Beast',
     stats: () => ({ evasion: 4, rearEvasion: 2, ar: 0 }),
@@ -134,12 +161,14 @@ export const NPC_TYPES = {
     stats: (level) => ({ evasion: 4, rearEvasion: 2, ar: third(level) + 1 }),
     weapons: ['Bow'],
     attack: (level) => ({ expertise: 5, die: 8, damage: fifth(level), precision: fifth(level), breaches: 0 }),
+    ranged: (level) => ({ marksmanship: third(level) + 3, damage: fifth(level), precision: fifth(level) }),
   },
   ace: {
     label: 'Ace Archer',
     stats: (level) => ({ evasion: 6, rearEvasion: 3, ar: third(level) + 1 }),
     weapons: ['Bow'],
     attack: (level) => ({ expertise: 9, die: 8, damage: third(level), precision: third(level), breaches: 0 }),
+    ranged: (level) => ({ marksmanship: third(level) + 6, damage: third(level), precision: third(level) }),
   },
   spear: {
     label: 'Spear and Shield',
@@ -149,13 +178,13 @@ export const NPC_TYPES = {
   },
 }
 
-function npcAttack({ weapons, attack }, level) {
+function npcAttack({ weapons, attack, ranged }, level) {
   const { die, combatDie = 10, ...numbers } = attack(level)
   const [main, offhand] = weapons.map(name => ({
     ...blankHand(name), ...numbers,
     combatDie: `d${combatDie}`, damageDie: `1d${die}`, critNumber: combatDie * 2, critDamage: die,
   }))
-  return { ...blankAttack(), main, offhand: offhand ?? null }
+  return { ...blankAttack(), main, offhand: offhand ?? null, ranged: ranged ? { ...blankRanged(), ...ranged(level) } : null }
 }
 
 export function npcTarget(type, level) {
@@ -185,11 +214,11 @@ function cleanParts(parts) {
 
 const text = (value, max) => (typeof value === 'string' ? value.trim().slice(0, max) : '')
 
-function cleanHand(hand) {
+function cleanHand(hand, fields = HAND_FIELDS) {
   const name = text(hand?.name, MAX_NAME_LENGTH)
   if (!name) return null
   const dice = Object.entries(HAND_DICE)
-  const numbers = Object.entries(HAND_FIELDS)
+  const numbers = Object.entries(fields)
   if (!dice.every(([field, { pattern }]) => typeof hand[field] === 'string' && pattern.test(hand[field]))) return null
   if (!numbers.every(([field, range]) => isWhole(hand[field], range))) return null
   return { name, ...Object.fromEntries([...dice, ...numbers].map(([field]) => [field, hand[field]])) }
@@ -197,13 +226,26 @@ function cleanHand(hand) {
 
 const isRate = (value) => Number.isFinite(value) && value >= RATE_RANGE.min && value <= RATE_RANGE.max
 
+const cleanRates = (from, fields) => {
+  const rates = Object.keys(fields)
+  return rates.every(rate => isRate(from[rate])) ? Object.fromEntries(rates.map(rate => [rate, from[rate]])) : null
+}
+
+function cleanRanged(ranged) {
+  const weapon = cleanHand(ranged, RANGED_FIELDS)
+  const rates = cleanRates(ranged, RANGED_RATE_FIELDS)
+  return weapon && rates ? { ...weapon, ...rates } : null
+}
+
 function cleanAttack(attack) {
   const main = cleanHand(attack.main)
   const offhand = attack.offhand ? cleanHand(attack.offhand) : null
   if (!main || (attack.offhand && !offhand) || !isWhole(attack.actions, ACTIONS_RANGE)) return null
-  const rates = Object.keys(RATE_FIELDS)
-  if (!rates.every(rate => isRate(attack[rate]))) return null
-  return { actions: attack.actions, ...Object.fromEntries(rates.map(rate => [rate, attack[rate]])), main, offhand }
+  const rates = cleanRates(attack, RATE_FIELDS)
+  // NPCs saved before ranged weapons existed have none
+  const ranged = attack.ranged ? cleanRanged(attack.ranged) : null
+  if (!rates || (attack.ranged && !ranged)) return null
+  return { actions: attack.actions, ...rates, main, offhand, ranged }
 }
 
 export function cleanTarget(target) {

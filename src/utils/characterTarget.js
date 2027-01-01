@@ -154,10 +154,11 @@ export function applyHit({ character, stats, hands, armorTables }) {
 }
 
 // A damage roll sent to a character's player: the roll plus characterId, or null
+// isShot is there for shots only, whose `mov` is their Hit Surplus
 export function cleanHit(hit) {
   const roll = cleanDamageRoll(hit)
   const characterId = cleanText(hit?.characterId, 64)
-  return roll && characterId ? { ...roll, characterId } : null
+  return roll && characterId ? { ...roll, characterId, ...(hit.isShot === true ? { isShot: true } : {}) } : null
 }
 
 // ── CHECKING DEFENSE MESSAGES ─────────────────────────────────────────────────

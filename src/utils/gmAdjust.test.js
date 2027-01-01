@@ -3,10 +3,11 @@ import assert from 'node:assert/strict'
 import { cleanCombatRoll, marginOfVictory, rollCombat } from './combatRoll.js'
 import { LOCATIONS, cleanDamageRoll } from './damageRoll.js'
 import {
-  cleanNpcAnswer, cleanNpcAsk, limitMargin, loadNpcLimits, lowerRoll, lowerTotals, pickD20, pickPart, replayDamage,
+  cleanNpcAnswer, cleanNpcAsk, limitMargin, limitShot, loadNpcLimits, lowerRoll, lowerTotals, pickD20, pickPart, replayDamage,
   rollNpcDefense, saveNpcLimit, targetingChoices,
 } from './gmAdjust.js'
-import { blankTarget, npcSlots, npcTarget } from './targets.js'
+import { cleanShot, rollShot, shotDamage } from './rangedRoll.js'
+import { blankTarget, npcRangedSlot, npcSlots, npcTarget } from './targets.js'
 
 const sneaky = npcTarget('sneaky', 10) // two daggers, d10, expertise 20, crits on a natural 20
 const roll = (npc, actions, fixed) => rollCombat({ ...npcSlots(npc), actions, ...(fixed ? { roll: () => fixed } : {}) })
@@ -77,6 +78,34 @@ test('a limited NPC defends with an ordinary roll', () => {
     assert.ok(marginOfVictory(defender, attacker) <= 1)
     assert.equal(defender.actions, 3)
   }
+})
+
+test('a limited shot has real dice, a Hit Surplus from 1 to the limit, and no sign of the change', () => {
+  const slot = npcRangedSlot(npcTarget('ace', 18)) // To Hit 12
+  const seen = new Set()
+  for (let i = 0; i < 2000; i++) {
+    const shot = rollShot({ slot, actions: 1 + i % 6, windPenalty: i % 2 })
+    const limited = limitShot(shot, 5)
+    assert.deepEqual(shape(limited), shape(shot))
+    if (shot.surplus <= 5) { assert.equal(limited, shot); continue }
+    assert.ok(limited.surplus >= 1 && limited.surplus <= 5)
+    seen.add(limited.surplus)
+    const { progress } = replayDamage(shotDamage({ slot, shot: limited, target: { ...blankTarget(), evasion: 40 } }))
+    const shared = cleanShot({ id: 's', character: 'Ace', target: 'Kara', rear: false, ...limited, hands: progress.results })
+    assert.deepEqual([shared.total, shared.surplus, shared.dice], [limited.total, limited.surplus, limited.dice])
+  }
+  assert.equal(seen.size, 5)
+})
+
+test('a shot\'s limit: none, 0, and worst dice that still do better', () => {
+  const shot = rollShot({ slot: npcRangedSlot(npcTarget('ace', 30)), actions: 3, roll: () => 10 })
+  assert.equal(shot.surplus, 21)
+  assert.equal(limitShot(shot, null), shot)
+  assert.deepEqual([limitShot(shot, 0).surplus, limitShot(shot, 0).isHit, limitShot(shot, 0).isCrit], [3, true, false])
+  const weaker = rollShot({ slot: npcRangedSlot(npcTarget('ace', 9)), actions: 3, roll: () => 10 })
+  assert.deepEqual([limitShot(weaker, 0).surplus, limitShot(weaker, 0).isHit], [0, true])
+  const miss = rollShot({ slot: npcRangedSlot(npcTarget('archer', 1)), actions: 3, roll: () => 1 })
+  assert.equal(limitShot(miss, 0), miss)
 })
 
 // ── TARGETING ROLL ────────────────────────────────────────────────────────────

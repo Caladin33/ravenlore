@@ -155,7 +155,7 @@ function HitPanel({ character, hit, onUpdateCharacter, markHitSeen, finishHit, c
         {hit.character} hit you!
       </div>
       <div style={{ fontSize: '.85rem' }}>
-        {hit.hands.map((hand, i) => <DamageHand key={hand.hand} hand={hand} before={hit.hands[i - 1]} targetName={hit.target} compact />)}
+        {hit.hands.map((hand, i) => <DamageHand key={hand.hand} hand={hand} before={hit.hands[i - 1]} targetName={hit.target} marginName={hit.isShot ? 'Hit Surplus' : undefined} compact />)}
       </div>
       <ul style={{ margin: '10px 0', paddingLeft: 20, color: 'var(--text)' }}>
         {changes.map((change, i) => <li key={i}>{change.name}: {change.from} → {change.to}</li>)}

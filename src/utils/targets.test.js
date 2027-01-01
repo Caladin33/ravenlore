@@ -1,8 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  MAX_TARGETS, NPC_TYPES, blankAttack, blankHand, blankTarget, cleanTarget, cleanTargetList, copyTarget,
-  loadTargetList, npcSlots, npcTarget, saveTargetList, targetsKey,
+  MAX_TARGETS, NPC_TYPES, blankAttack, blankHand, blankRanged, blankTarget, cleanTarget, cleanTargetList, copyTarget,
+  loadTargetList, npcRangedSlot, npcSlots, npcTarget, saveTargetList, targetsKey,
 } from './targets.js'
 import { rollCombat } from './combatRoll.js'
 import { rollDamage } from './damageRoll.js'
@@ -47,7 +47,8 @@ test('NPC attack stats follow the NPC Creator formulas', () => {
   assert.deepEqual(Object.keys(NPC_TYPES), Object.keys(expected))
   for (const [type, { hands, ...levels }] of Object.entries(expected)) {
     for (const [level, stats] of Object.entries(levels)) {
-      const { main, offhand, ...shared } = npcTarget(type, Number(level)).attack
+      const { main, offhand, ranged, ...shared } = npcTarget(type, Number(level)).attack
+      assert.equal(ranged !== null, type === 'archer' || type === 'ace', type)
       assert.deepEqual([main.name, offhand?.name], hands, type)
       assert.deepEqual(shared, { actions: 3, movDamageRate: 0.25, movPrecisionRate: 0.5, movBypassRate: 0 })
       for (const hand of [main, offhand].filter(Boolean)) {
@@ -57,6 +58,34 @@ test('NPC attack stats follow the NPC Creator formulas', () => {
         assert.equal(hand.armorBypass, 0)
       }
     }
+  }
+})
+
+test('archers get ranged stats from the NPC Creator', () => {
+  const expected = { archer: { 1: [3, 0, 0], 10: [6, 2, 2] }, ace: { 1: [6, 0, 0], 10: [9, 3, 3] } } // to hit, damage, precision
+  for (const [type, levels] of Object.entries(expected)) {
+    for (const [level, [marksmanship, damage, precision]] of Object.entries(levels)) {
+      assert.deepEqual(npcRangedSlot(npcTarget(type, Number(level))), {
+        name: 'Bow', slotLabel: 'Bow', combatDie: 'd10', damageDie: '1d8', marksmanship, damage, precision, critDamage: 8, breaches: 0, armorBypass: 0,
+        hsDamageRate: 0.5, hsPrecisionRate: 1, hsArmorBypassRate: 0,
+      })
+    }
+  }
+  assert.equal(npcRangedSlot(npcTarget('beast', 5)), null)
+  assert.equal(npcRangedSlot(blankTarget()), null)
+})
+
+test('checking ranged stats: NPCs saved without them are kept, bad ones are not', () => {
+  const archer = npcTarget('archer', 9)
+  assert.deepEqual(cleanTarget(structuredClone(archer)), archer)
+  const old = structuredClone(archer)
+  delete old.attack.ranged
+  assert.equal(cleanTarget(old).attack.ranged, null)
+
+  const withRanged = (change) => ({ ...archer, attack: { ...archer.attack, ranged: { ...blankRanged(), ...change } } })
+  assert.equal('extra' in cleanTarget(withRanged({ extra: 1 })).attack.ranged, false)
+  for (const bad of [{ name: '' }, { combatDie: '10' }, { damageDie: 'd8' }, { marksmanship: 1.5 }, { hsDamageRate: -1 }, { hsPrecisionRate: '1' }]) {
+    assert.equal(cleanTarget(withRanged(bad)), null, JSON.stringify(bad))
   }
 })
 

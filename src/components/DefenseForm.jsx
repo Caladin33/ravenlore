@@ -15,10 +15,11 @@ const checkRow = {
 
 // How a character defends: weapons, actions, stance and Ferocity.
 // defense: the choices (see DEFAULT_DEFENSE); setup: what resolveDefense() made of them
-export default function DefenseForm({ defense, setup, onChange }) {
+// isShot: leaves out what makes no difference to a shot (actions, Ferocity, and every stance but Wind)
+export default function DefenseForm({ defense, setup, onChange, isShot = false }) {
   const { options, mainIndex, offIndex, stance, stanceRanks, levelMissing } = setup
   const change = (changes) => onChange({ ...defense, ...changes })
-  const knownStances = Object.entries(DEFENSE_STANCES).filter(([key]) => stanceRanks[key] > 0)
+  const knownStances = Object.entries(DEFENSE_STANCES).filter(([key]) => stanceRanks[key] > 0 && (!isShot || key === 'wind'))
 
   const optionText = ({ slot, index }) => {
     const name = slot.slotLabel || slot.name
@@ -43,13 +44,13 @@ export default function DefenseForm({ defense, setup, onChange }) {
             {options.map(o => <option key={o.index} value={o.index}>{optionText(o)}</option>)}
           </select>
         </label>
-        <label style={{ flex: '0 1 80px' }}>
+        {!isShot && <label style={{ flex: '0 1 80px' }}>
           <span style={label}>Actions</span>
           <select value={defense.actions} onChange={e => change({ actions: Number(e.target.value) })} style={field}>
             {Array.from({ length: MAX_ACTIONS - MIN_ACTIONS + 1 }, (_, i) => MIN_ACTIONS + i)
               .map(n => <option key={n} value={n}>{n}</option>)}
           </select>
-        </label>
+        </label>}
       </div>
 
       <div style={{ display: 'flex', alignItems: 'center', gap: '4px 18px', flexWrap: 'wrap' }}>
@@ -62,11 +63,11 @@ export default function DefenseForm({ defense, setup, onChange }) {
             </select>
           </label>
         )}
-        <label style={{ ...checkRow, cursor: 'pointer' }}>
+        {!isShot && <label style={{ ...checkRow, cursor: 'pointer' }}>
           <input type="checkbox" checked={defense.ferocity} onChange={e => change({ ferocity: e.target.checked })} />
           Ferocity
-        </label>
-        {defense.ferocity && (
+        </label>}
+        {!isShot && defense.ferocity && (
           <label style={checkRow}>
             Spell level
             <input type="number" min="1" step="1" value={defense.ferocityLevel} aria-invalid={levelMissing}
