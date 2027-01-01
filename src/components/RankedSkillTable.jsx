@@ -88,11 +88,23 @@ function checkUnfettered(uc) {
   return { met: true }
 }
 
+// Requirements don't always spell a skill the way its own entry does:
+// "Fox Mark" is "Weapon Mark Fox", "Target Practise" is "Target Practice", and capitals vary
+function plainSkillName(name) {
+  return name.toLowerCase()
+    .replace('practise', 'practice')
+    .replace(/ rank$/, '')
+    .replace(/^(fox|serpent|tiger|heron|sparrow|falcon|raven|eagle) mark$/, 'weapon mark $1')
+}
+
 function getRankAcrossAllSkills(char, skillName) {
-  return parseInt(char.martialSkills?.[skillName]?.rank)
-    || parseInt(char.arcaneSkills?.[skillName]?.rank)
-    || parseInt(char.selfImprovementSkills?.[skillName]?.rank)
-    || 0
+  const wanted = plainSkillName(skillName)
+  for (const skills of [char.martialSkills, char.arcaneSkills, char.selfImprovementSkills]) {
+    const rank = parseInt(skills?.[skillName]?.rank)
+      || parseInt(skills?.[Object.keys(skills).find(name => name.toLowerCase() === wanted)]?.rank)
+    if (rank) return rank
+  }
+  return 0
 }
 
 function charHasPatronMark(char, markName) {
