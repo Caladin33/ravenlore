@@ -14,8 +14,10 @@ import BioPage from './components/BioPage'
 import CharacterWizard from './components/CharacterWizard'
 import GMView from './components/GMView'
 import { calculate } from './utils/calculator'
+import { useCampaignConnection } from './utils/campaignRolls'
 import { loadCharacters, saveCharacter, savePendingChanges, deleteCharacter, getUserRole } from './characterDB'
 import ConfirmModal from './components/ConfirmModal'
+import DefendPrompt from './components/DefendPrompt'
 import NewPlayerTour from './components/NewPlayerTour'
 import './App.css'
 import HandBook from './pages/HandBook'
@@ -270,13 +272,18 @@ function App() {
     getUserRole(user.id).then(role => setUserRole(role))
   }, [user])
 
+  // Keeps campaign rolls arriving on every character tab
+  useCampaignConnection(selectedCharacter?.campaignId)
+
   if (authLoading) return <div style={{ minHeight: '100vh', background: 'var(--bg)' }} />
   if (!user) return <Auth onAuth={setUser} />
 
   const navigate = (page) => setCurrentPage(page)
 
-  const handleSelectCharacter = (char) => {
-    setSelectedCharacter(char)
+  const handleSelectCharacter = async (char) => {
+    // The GM may have applied damage since this list was loaded
+    const { characters: latest } = await loadCharacters(user.id)
+    setSelectedCharacter(latest?.find(c => c._rowId === char._rowId) ?? char)
     setGmModeActive(false)
     setCurrentPage('sheet')
   }
@@ -363,6 +370,7 @@ const handleWizardComplete = async (newCharacter) => {
       setCurrentPage('bio')
     })
   }
+  // For the player's own character, resolves to true if it was saved
   const handleUpdateCharacter = (updated) => {
     setSelectedCharacter(updated)
     // If GM is editing someone else's character, save by owner
@@ -373,8 +381,9 @@ const handleWizardComplete = async (newCharacter) => {
         })
       })
     } else {
-      saveCharacter(updated, user.id).then(() => {
+      return saveCharacter(updated, user.id).then(result => {
         loadCharacters(user.id).then(({ characters }) => setCharacters(characters || []))
+        return !result?.error
       })
     }
   }
@@ -510,6 +519,10 @@ const handleWizardComplete = async (newCharacter) => {
           onConfirm={confirmModal.onConfirm}
           onCancel={() => setConfirmModal(null)}
         />
+      )}
+      {/* For the character's own player, never a GM who has opened the sheet */}
+      {isCharacterPage && !gmModeActive && selectedCharacter._rowId && (
+        <DefendPrompt key={selectedCharacter._rowId} character={selectedCharacter} onUpdateCharacter={handleUpdateCharacter} />
       )}
       {tourStep !== null && selectedCharacter && (
         <NewPlayerTour

@@ -24,11 +24,13 @@ export const THEMES = {
 
 const GRID = '1fr 72px 52px'
 
+// Limits on using a skill, not on learning it. Shown as tags.
 const FLAG_PATTERNS = [
   /^special attack/i, /^melee only/i, /^2-handed only/i, /^2-handed slashing only/i,
   /^blunt$/i, /^piercing weapon$/i, /^passive$/i, /^active$/i,
   /^no awkward weapons/i, /^can not be a quick or light weapon/i, /^quick and light weapons only/i,
   /^long weapon/i, /^short weapon/i, /^shield\b/i,
+  /^dual wielding only/i, /^quick weapons only/i, /^bow only/i, /^piercing weapons with/i,
 ]
 
 const IGNORE_PATTERNS = [
@@ -88,11 +90,23 @@ function checkUnfettered(uc) {
   return { met: true }
 }
 
+// Requirements don't always spell a skill the way its own entry does:
+// "Fox Mark" is "Weapon Mark Fox", "Target Practise" is "Target Practice", and capitals vary
+function plainSkillName(name) {
+  return name.toLowerCase()
+    .replace('practise', 'practice')
+    .replace(/ rank$/, '')
+    .replace(/^(fox|serpent|tiger|heron|sparrow|falcon|raven|eagle) mark$/, 'weapon mark $1')
+}
+
 function getRankAcrossAllSkills(char, skillName) {
-  return parseInt(char.martialSkills?.[skillName]?.rank)
-    || parseInt(char.arcaneSkills?.[skillName]?.rank)
-    || parseInt(char.selfImprovementSkills?.[skillName]?.rank)
-    || 0
+  const wanted = plainSkillName(skillName)
+  for (const skills of [char.martialSkills, char.arcaneSkills, char.selfImprovementSkills]) {
+    const rank = parseInt(skills?.[skillName]?.rank)
+      || parseInt(skills?.[Object.keys(skills).find(name => name.toLowerCase() === wanted)]?.rank)
+    if (rank) return rank
+  }
+  return 0
 }
 
 function charHasPatronMark(char, markName) {
@@ -194,6 +208,14 @@ function checkSinglePrereq(token, char, stats) {
     if (capRank === 0) return { met: false, reason: `${capSkillName} rank 1+ required first` }
     return { met: true, capSkill: capSkillName, capRank }
   }
+  // "Riding 25+ per rank": a general skill score of 25 for rank 1, 50 for rank 2, and so on
+  const perRankMatch = str.match(/^(.+?)\s+(\d+)\+ per rank$/i)
+  if (perRankMatch) {
+    const [, skillName, perRank] = perRankMatch
+    const rankRequirement = { skill: skillName, perRank: Number(perRank), score: calcGeneralScore(skillName, char, getEffectiveAttrs(char)) }
+    if (rankRequirement.score >= rankRequirement.perRank) return { met: true, rankRequirement }
+    return { met: false, reason: `${skillName} ${perRank}+ required (currently ${rankRequirement.score})` }
+  }
   // Skill threshold
   const skillThresholdMatch = str.match(/^(.+?)\s+(\d+)\+?$/)
   if (skillThresholdMatch) {
@@ -224,14 +246,15 @@ function checkSinglePrereq(token, char, stats) {
 }
 
 function checkPrereq(prereqStr, char, stats) {
-  if (!prereqStr || prereqStr.toLowerCase() === 'none') return { met: true, tags: [], markRequirements: [], capRequirements: [] }
+  if (!prereqStr || prereqStr.toLowerCase() === 'none') return { met: true, tags: [], markRequirements: [], capRequirements: [], rankRequirements: [] }
   const tokens = prereqStr.split(/\n/).map(s => s.trim()).filter(Boolean)
-  const tags = [], failures = [], markRequirements = [], capRequirements = []
+  const tags = [], failures = [], markRequirements = [], capRequirements = [], rankRequirements = []
 
   for (const token of tokens) {
     // Plain "or" conditions that are not mark lists
     if (
       / or /i.test(token) &&
+      !FLAG_PATTERNS.some(p => p.test(token)) &&
       !/mark\s+or\s+shaman/i.test(token) &&
       !/\bmark\s+of\b/i.test(token) &&
       !/shaman\s+symbol\s+of/i.test(token)
@@ -250,11 +273,12 @@ function checkPrereq(prereqStr, char, stats) {
     if (result.tag) tags.push(result.tag)
     if (result.markList) markRequirements.push({ list: result.markList, type: result.markType, met: result.met })
     if (result.capSkill) capRequirements.push({ capSkill: result.capSkill, capRank: result.capRank })
+    if (result.rankRequirement) rankRequirements.push(result.rankRequirement)
     if (!result.met) failures.push(result.reason || token)
   }
 
-  if (failures.length > 0) return { met: false, reason: failures.join(' · '), tags, markRequirements, capRequirements }
- return { met: true, tags, markRequirements, capRequirements }
+  if (failures.length > 0) return { met: false, reason: failures.join(' · '), tags, markRequirements, capRequirements, rankRequirements }
+ return { met: true, tags, markRequirements, capRequirements, rankRequirements }
 }
 
 function EditablePoints({ value, onCommit, theme, isActive, locked }) {
@@ -329,6 +353,11 @@ const handleCommit = (newPoints) => {
     }
   }
   const pointCost = newPoints - pointsInvested
+  if (!gmMode && pointCost > 0) {
+    for (const { skill: needed, perRank, score } of prereqResult.rankRequirements) {
+      if (score < newRank * perRank) return { error: `${needed} ${newRank * perRank}+ required for rank ${newRank} (currently ${score})` }
+    }
+  }
   if (!gmMode && pointCost > 0 && pointCost > (unspentPoints ?? 999)) {
     return { error: `Not enough points (${unspentPoints} available)` }
   }

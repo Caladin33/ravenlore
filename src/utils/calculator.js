@@ -8,6 +8,7 @@ import armorData from '../data/armor.json'
 import druidFormsData from '../data/druidForms.json'
 import generalSkillsData from '../data/generalSkills.json'
 import { getRace } from '../utils/raceUtils'
+import { rangedBonuses } from './rangedRoll.js'
 // ─────────────────────────────────────────────
 // LOOKUP TABLES
 // ─────────────────────────────────────────────
@@ -83,7 +84,7 @@ const RANGED_MARKS = {
   sparrow: { marksmanship: 1, precision: 0, damage: 0 },
   falcon:  { marksmanship: 1, precision: 0, damage: 1 },
   raven:   { marksmanship: 1, precision: 2, damage: 1 },
-  eagle:   { marksmanship: 2, precision: 5, damage: 2 },
+  eagle:   { marksmanship: 2, precision: 3, damage: 2 },
 }
 
 // ─────────────────────────────────────────────
@@ -220,7 +221,6 @@ export function calculate(char, session = {}) {
   // Race derived from race name
   const race = getRace(char.race)
  const items = char.stuff?.magicBonuses || {}
-  console.log('magicBonuses:', JSON.stringify(char.stuff?.magicBonuses))
   // Active druid form
   const form = getActiveForm(char)
 
@@ -251,8 +251,7 @@ export function calculate(char, session = {}) {
   let STR = strBase + (race.strModifier || 0) + (items.str || 0) + Math.floor(bbRank / 3)
   let DEX = dexBase + (items.dex || 0) + Math.floor(rtRank / 3) + rtData.attrBonus
   let CON = conBase + (race.conModifier || 0) + (items.con || 0) + Math.floor(condRank / 3)
-  console.log('CON@assign:', CON, '| items:', JSON.stringify(items), '| activeForm:', char.activeForm)
-  let AW  = awBase  + (items.aw  || 0) + otData.attrBonus + markWarBonus
+   let AW  = awBase  + (items.aw  || 0) + otData.attrBonus + markWarBonus
   const CHR = chrBase + (race.chrModifier || 0) + (items.chr || 0) + Math.floor(persuRank / 3)
   const WP  = wpBase  + (items.wp  || 0) + Math.floor(hrRank / 3)
 
@@ -515,6 +514,8 @@ const platePerLoc = {}
   const preciseShotsRank      = skillRank(char, 'Precise Shots')
   const lethalPrecisionRank   = skillRank(char, 'Lethal Precision')
   const antiArmorArcheryRank  = skillRank(char, 'Anti Armor Archery')
+  const killerAimRank         = skillRank(char, 'Killer Aim')
+  const punishingShotsRank    = skillRank(char, 'Punishing Shots')
   const hurlingKnown          = skillKnown(char, 'Hurling')
   const veryLongRangeKnown    = skillKnown(char, 'Very Long Range')
 
@@ -610,8 +611,11 @@ const platePerLoc = {}
     if (!weapon) return { name: slot.name, error: 'Weapon not found in table' }
 
     const mark = RANGED_MARKS[slot.mark?.toLowerCase() || 'none'] || RANGED_MARKS.none
-    const isPiercing  = weapon.flags?.piercing || false
     const weaponClass = weapon.weaponClass
+    const bonuses = rangedBonuses({
+      weapon, damageBonus, killerAim: killerAimRank, punishingShots: punishingShotsRank,
+      lethalPrecision: lethalPrecisionRank, antiArmor: antiArmorArcheryRank,
+    })
 
     let marksmanship = Math.floor(dexExpertise(DEX) / 2) + targetPracticeRank + mark.marksmanship + (slot.itemMarksmanshipBonus || 0)
     if (weaponClass === 'Bow') marksmanship += archeryRank
@@ -619,16 +623,10 @@ const platePerLoc = {}
     else if (weaponClass === 'Thrown') marksmanship += throwingMasteryRank
 
     const damageDie   = weapon.damage
-    const totalDamage = mark.damage + (slot.itemDamageBonus || 0)
+    const totalDamage = bonuses.damage + mark.damage + (slot.itemDamageBonus || 0)
 
     const precision = dexPrec + preciseShotsRank + targetPracticeRank + mark.precision
       + mischievousPrecision + windsWhisperRank + racialPrecision + (weapon.precisionMod || 0) +(slot.itemPrecisionBonus || 0)
-
-    const hsPrecisionRate = Math.round(lethalPrecisionRank * 0.5 * 10) / 10
-
-    const hsArmorBypassRate = (isPiercing || weaponClass === 'Bow' || weaponClass === 'Crossbow')
-      ? Math.round(antiArmorArcheryRank * 0.25 * 10) / 10
-      : 0
 
     let ranges = { ...weapon.range }
     if (hurlingKnown && weaponClass === 'Thrown') {
@@ -648,12 +646,13 @@ const platePerLoc = {}
       precision,
       critNumber: rangedCritNumberFor(weapon.combatDie),
       critDamage: critDamageFor(damageDie),
-      hsPrecisionRate,
+      hsDamageRate: bonuses.hsDamageRate,
+      hsPrecisionRate: bonuses.hsPrecisionRate,
+      hsArmorBypassRate: bonuses.hsArmorBypassRate,
+      breaches: bonuses.breaches,
       slotLabel: slot.slotLabel || weapon.name,
-      hsArmorBypassRate,
       armorBypass: slot.itemAPBonus || 0,
       ranges,
-      movDamageRate,
     }
   }
 
@@ -701,8 +700,7 @@ const platePerLoc = {}
       .replace(/_+$/, '')
     generalSkillScores[key] = calcGeneralSkillScore(skill)
   })
-  console.log('RETURN → CON:', CON, '| conBase:', conBase, '| evasion:', evasion, '| weightAllowance:', weightAllowance)
-  return {
+    return {
     attributes: {
       str: { effective: STR, checkMod: strCheck, advantage: advantageFlags.str, disadvantage: false },
       dex: { effective: DEX, checkMod: dexCheck, advantage: advantageFlags.dex, disadvantage: false },

@@ -310,7 +310,7 @@
   {
     "name": "Mounted Combat",
     "category": "Melee",
-    "prereq": "Riding 25+25/rank",
+    "prereq": "Riding 25+ per rank",
     "description": "Gain +1 expertise  and +1 damage while mounted /rank. This bonus is doubled when charging.",
     "costPerRank": 10,
     "maxRank": 3,
@@ -761,7 +761,7 @@
   {
     "name": "Erratic Motion",
     "category": "Unfettered",
-    "prereq": "Unfettered and\n Tumbling 60+or Dancing 75+",
+    "prereq": "Unfettered and\n Tumbling 60+ or Dancing 75+",
     "description": "Costs 1 action which does not count towards combat. -5 Penalty to all ranged to hit rolls targeting you.",
     "costPerRank": 10,
     "maxRank": 1,
@@ -827,7 +827,7 @@
   {
     "name": "Mindful Motion",
     "category": "Unfettered",
-    "prereq": "Unfettered\n75+ Dancing",
+    "prereq": "Unfettered\nDancing 75+",
     "description": "Gain Advantage on all Dexterity checks.",
     "costPerRank": 25,
     "maxRank": 1,
@@ -838,7 +838,7 @@
   {
     "name": "Evasive Motion",
     "category": "Unfettered",
-    "prereq": "Unfettered and\n Tumbling 60+or Dancing 75+",
+    "prereq": "Unfettered and\n Tumbling 60+ or Dancing 75+",
     "description": "+1 Evasion /rank. Total Evasion can never exceed 20.",
     "costPerRank": 7,
     "maxRank": 8,
@@ -871,7 +871,7 @@
   {
     "name": "Sudden Strike",
     "category": "Unfettered",
-    "prereq": "Unfettered and\nPiercing Weapons with\nSerpent Mark\nor Unarmed.",
+    "prereq": "Unfettered\nSpecial Attack\nPiercing Weapons with Serpent Mark or Unarmed",
     "description": "Start a combat with a deceptively fast sucker punch. Special move. Costs one action which does not count towards combat. Make a surprise strike at the end of your movement phase unless the Target passes an Awareness Check 25. Not a reckless attack.",
     "costPerRank": 25,
     "maxRank": 1,
@@ -1289,7 +1289,7 @@
   {
     "name": "Paragon",
     "category": "Leadership",
-    "prereq": "Leadership 50\n and 13 Chr",
+    "prereq": "Leadership 50\nChr 13+",
     "description": ".+1/Rank on any Willpower Checks by you and your allies within 50 Feet.",
     "costPerRank": 15,
     "maxRank": 4,

@@ -1,0 +1,127 @@
+import { useCampaignRolls } from '../utils/campaignRolls'
+import { DamageHand } from './DamageRoller'
+
+const STATUS = {
+  connecting: { text: 'Connecting…', color: 'var(--text3)' },
+  live: { text: '● Live', color: '#4a9e4a' },
+  offline: { text: 'Not connected', color: '#c94a4a' },
+}
+const DELIVERY = {
+  sending: { text: 'sending…', color: 'var(--text3)' },
+  failed: { text: 'not shared', color: '#c94a4a' },
+}
+const label = {
+  fontSize: '.58rem', letterSpacing: '.18em', color: 'var(--gold)', textTransform: 'uppercase',
+}
+const box = {
+  background: 'var(--bg2)', border: '1px solid var(--border)', borderRadius: 6,
+  padding: '10px 12px', fontFamily: 'Georgia, serif', fontSize: '.85rem', color: 'var(--text2)',
+}
+
+function FeedHand({ hand }) {
+  const kept = hand.dice.filter(die => die.kept).map(die => die.value)
+  return (
+    <div style={{ display: 'flex', gap: 10, justifyContent: 'space-between', alignItems: 'baseline' }}>
+      <span style={{ minWidth: 0, overflowWrap: 'anywhere' }}>
+        {hand.label}{hand.hand === 'offhand' ? ' (offhand)' : ''}
+        <span style={{ color: 'var(--text3)', fontSize: '.78rem' }}>
+          {' '}{hand.combatDie}: {kept.join(' + ') || '0'} + {hand.expertise}
+        </span>
+      </span>
+      <span style={{ flexShrink: 0, color: 'var(--gold2)', fontWeight: 600 }}>
+        {hand.isCrit && <span style={{ fontSize: '.7rem', letterSpacing: '.1em', marginRight: 8 }}>CRITICAL HIT</span>}
+        {hand.total}
+      </span>
+    </div>
+  )
+}
+
+// A shot's hit roll, then its damage
+function FeedShot({ shot }) {
+  const kept = shot.dice.filter(die => die.kept).map(die => die.value)
+  return (
+    <>
+      <div style={{ display: 'flex', gap: 10, justifyContent: 'space-between', alignItems: 'baseline' }}>
+        <span style={{ minWidth: 0, overflowWrap: 'anywhere', color: 'var(--text3)', fontSize: '.78rem' }}>
+          {shot.combatDie}: {kept.join(' + ')} {shot.expertise < 0 ? '-' : '+'} {Math.abs(shot.expertise)}
+          {' · '}{shot.penalty < 0 ? `Bonus ${-shot.penalty}` : `Penalty ${shot.penalty}`}{shot.windPenalty > 0 ? ` · Wind ${shot.windPenalty}` : ''}
+        </span>
+        <span style={{ flexShrink: 0, fontWeight: 700, color: shot.isHit ? '#5cb85c' : '#ff6b5e' }}>
+          {shot.isHit && shot.isCrit && <span style={{ fontSize: '.7rem', letterSpacing: '.1em', marginRight: 8, color: 'var(--gold2)' }}>CRITICAL HIT</span>}
+          {shot.isHit ? `Hit Surplus ${shot.surplus}` : `Miss (${shot.surplus})`}
+        </span>
+      </div>
+      {shot.hands.map(hand => <DamageHand key={hand.hand} hand={hand} targetName={shot.target} marginName="Hit Surplus" compact />)}
+    </>
+  )
+}
+
+// The target's side of an opposed roll, then who won
+function FeedDefender({ roll }) {
+  const { defender, target, mov, character } = roll
+  return (
+    <>
+      <div style={{ marginTop: 3, fontSize: '.75rem', color: 'var(--text3)', overflowWrap: 'anywhere' }}>
+        {target} · {defender.actions} action{defender.actions === 1 ? '' : 's'}
+      </div>
+      {defender.hands.map(hand => <FeedHand key={hand.hand} hand={hand} />)}
+      <div style={{ marginTop: 3, fontWeight: 700, overflowWrap: 'anywhere', color: mov > 0 ? '#5cb85c' : mov < 0 ? '#ff6b5e' : 'var(--gold2)' }}>
+        MoV {mov > 0 ? `+${mov}` : mov} · {mov === 0 ? 'Tie' : `${mov > 0 ? character : target} wins`}
+      </div>
+    </>
+  )
+}
+
+export default function RollFeed({ campaignId, title = 'Campaign Rolls' }) {
+  const { rolls, status } = useCampaignRolls(campaignId)
+
+  if (status === 'none') {
+    return <div style={{ ...box, color: 'var(--text3)' }}>No campaign chosen, so rolls stay on this screen. You can pick one in Bio.</div>
+  }
+
+  return (
+    <div style={box}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 10, marginBottom: 6 }}>
+        <span style={label}>{title}</span>
+        <span role="status" style={{ fontSize: '.75rem', color: STATUS[status].color }}>{STATUS[status].text}</span>
+      </div>
+      {rolls.length === 0
+        ? <div style={{ color: 'var(--text3)' }}>No rolls yet.</div>
+        : (
+          <div style={{ maxHeight: 260, overflowY: 'auto' }}>
+            {rolls.map(roll => (
+              <div key={roll.id} style={{ borderTop: '1px solid var(--border)', padding: '7px 4px 7px 0' }}>
+                <div style={{ display: 'flex', flexWrap: 'wrap', columnGap: 10, alignItems: 'baseline', fontSize: '.75rem', color: 'var(--text3)' }}>
+                  <span style={{ color: 'var(--text)', fontSize: '.88rem', overflowWrap: 'anywhere' }}>{roll.character}</span>
+                  {roll.kind === 'shot' ? (
+                    <>
+                      <span style={{ overflowWrap: 'anywhere' }}>shoots {roll.label} at {roll.target}{roll.rear ? ', from the rear' : ''}{roll.aimed ? ' (Aimed Shot)' : ''}</span>
+                      <span>{roll.dice.length} action{roll.dice.length === 1 ? '' : 's'}</span>
+                    </>
+                  ) : roll.kind === 'damage' ? (
+                    <>
+                      <span style={{ overflowWrap: 'anywhere' }}>damage to {roll.target}{roll.rear ? ', from the rear' : ''}</span>
+                      <span>MoV {roll.mov}</span>
+                    </>
+                  ) : (
+                    <>
+                      {roll.target && <span style={{ overflowWrap: 'anywhere' }}>vs {roll.target}{roll.isExtra ? ' (extra attacker)' : ''}</span>}
+                      <span>{roll.actions} action{roll.actions === 1 ? '' : 's'}</span>
+                      {roll.waveBonus > 0 && <span>Wave +{roll.waveBonus}</span>}
+                      {roll.ferocityLevel !== null && <span>Ferocity {roll.ferocityLevel}</span>}
+                    </>
+                  )}
+                  <span>{new Date(roll.receivedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</span>
+                  {DELIVERY[roll.delivery] && <span style={{ color: DELIVERY[roll.delivery].color }}>{DELIVERY[roll.delivery].text}</span>}
+                </div>
+                {roll.kind === 'shot' ? <FeedShot shot={roll} /> : roll.hands.map((hand, i) => (roll.kind === 'damage'
+                  ? <DamageHand key={hand.hand} hand={hand} before={roll.hands[i - 1]} targetName={roll.target} compact />
+                  : <FeedHand key={hand.hand} hand={hand} />))}
+                {roll.defender && <FeedDefender roll={roll} />}
+              </div>
+            ))}
+          </div>
+        )}
+    </div>
+  )
+}
