@@ -310,7 +310,7 @@
   {
     "name": "Mounted Combat",
     "category": "Melee",
-    "prereq": "Riding 25+",
+    "prereq": "Riding 25+ per rank",
     "description": "Gain +1 expertise  and +1 damage while mounted /rank. This bonus is doubled when charging.",
     "costPerRank": 10,
     "maxRank": 3,
