@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react'
 import { useAskGm, useCampaignRolls, useCampaignTargets } from '../utils/campaignRolls'
-import { LOCATIONS, hasDamageDie } from '../utils/damageRoll'
+import { hasDamageDie } from '../utils/damageRoll'
 import { knownStances } from '../utils/equipment'
-import { pickPart, replayDamage } from '../utils/gmAdjust'
-import { AWARENESS_CHECK } from '../utils/specialAttacks'
-import { CheckButtons } from './CheckPrompt'
-import { DamageHand } from './DamageRoller'
+import { pickNext, rollEach } from '../utils/gmAdjust'
+import { chosenTargets } from '../utils/targets'
+import { WaitingForCheck } from './CheckPrompt'
+import { DamageHand, PartPicker } from './DamageRoller'
+import TargetChecklist from './TargetChecklist'
 import TargetPicker from './TargetPicker'
 
 const label = {
@@ -16,10 +17,6 @@ const field = {
   width: '100%', background: 'var(--bg2)', border: '1px solid var(--border)', color: 'var(--text)',
   borderRadius: 4, padding: '7px 8px', fontFamily: 'Georgia, serif', fontSize: '.9rem',
 }
-const smallButton = {
-  padding: '7px 12px', background: 'none', border: '1px solid var(--border)', color: 'var(--gold2)',
-  borderRadius: 4, cursor: 'pointer', fontFamily: 'Georgia, serif', fontSize: '.85rem',
-}
 
 const slotName = (slot) => slot.slotLabel || slot.name
 // "Sword", "Claymore in both hands" or "Left Punch and Right Punch"
@@ -28,7 +25,7 @@ const weaponText = ({ slots, mainIndex, offIndex }) =>
     : offIndex === mainIndex ? `${slotName(slots[mainIndex])} in both hands` : `${slotName(slots[mainIndex])} and ${slotName(slots[offIndex])}`
 
 // An attack at the end of movement: one damage roll with no combat roll.
-// For a surprise attack, the GM says first whether the target's check avoids it.
+// If the targets get a check, the GM says first who passes it.
 // held: what heldWeapons() returns. ferocity: { active, level }. move: the attack, from movementAttacks()
 // onUsed: runs once the attack has been made, even if it was avoided
 export default function MovementAttack({ character, stats, held, ferocity, move, targetChoice, onTargetChoice, onUsed }) {
@@ -38,65 +35,69 @@ export default function MovementAttack({ character, stats, held, ferocity, move,
   const { canAnswer, ask, give, cancel } = useAskGm(campaignId, 'check')
   const [rear, setRear] = useState(false)
   const [extra, setExtra] = useState('0')
-  const [isWaiting, setIsWaiting] = useState(false) // for the check
-  const [attack, setAttack] = useState(null) // the last one: { target, rear, isAvoided, setup, rolled, progress }
+  const [several, setSeveral] = useState({ picked: targetChoice.id ? [{ id: targetChoice.id, isRear: false }] : [], customs: [] }) // for attacks on more than one target
+  const [asked, setAsked] = useState(null) // the check the GM is deciding: { attack, targets (names) }
+  // The last attack, one for each target: [{ target, rear, isAvoided, setup, rolled, progress }]. The last three are missing if it was avoided.
+  const [parts, setParts] = useState(null)
 
   // Leaving the page takes the pop-up off the GM's screen
-  useEffect(() => cancel, [cancel])
+  useEffect(() => (asked ? cancel : undefined), [asked, cancel])
 
   const { weapon } = move
   const noDamage = [weapon.mainIndex, weapon.offIndex].filter(index => index !== null).map(index => weapon.slots[index]).find(slot => !hasDamageDie(slot))
   const target = targetChoice.id === 'custom' ? targetChoice.custom : targets.find(t => t.id === targetChoice.id) ?? null
+  const hitsMany = move.maxTargets > 1
+  const struck = hitsMany ? chosenTargets(targets, several).slice(0, move.maxTargets) : target ? [{ target, isRear: rear }] : []
   const extraDamage = extra.trim() === '' ? 0 : /^-?\d{1,3}$/.test(extra.trim()) ? Number(extra) : null
-  const pending = attack?.progress?.waiting ?? null
+  const pendingPart = parts?.find(({ progress }) => progress?.waiting) ?? null
   const ferocityLevel = ferocity.active && /^[1-9]\d{0,2}$/.test(ferocity.level) ? Number(ferocity.level) : null
 
   const problem = noDamage ? `${slotName(noDamage)} has no attack damage, so it can't be rolled.`
     : ferocity.active && ferocityLevel === null ? 'Enter a Ferocity spell level of 1 or more.'
-      : pending ? 'Pick a body part to finish this attack.'
-        : !target ? 'Choose a target.'
+      : pendingPart ? 'Pick a body part to finish this attack.'
+        : struck.length === 0 ? (hitsMany ? 'Tick who is hit.' : 'Choose a target.')
           : extraDamage === null ? 'Extra damage must be a whole number.' : ''
-  const canAttack = problem === '' && !isWaiting
+  const canAttack = problem === '' && asked === null
 
   // Shows the attack, and shares it unless a body part still has to be picked
   const update = (next) => {
-    setAttack(next)
-    if (next.progress?.waiting) return
+    setParts(next)
+    if (next.some(({ progress }) => progress?.waiting)) return
     shareMove(character.name, {
-      attack: move.name, target: next.target.name, rear: next.rear, isAvoided: next.isAvoided, hands: next.progress?.results ?? [],
+      attack: move.name,
+      results: next.map(({ target: { name }, rear: isRear, isAvoided, progress }) => ({ target: name, rear: isRear, isAvoided, hands: progress?.results ?? [] })),
     })
   }
 
   const makeAttack = async () => {
-    setAttack(null)
-    let isAvoided = false
-    if (move.isSurprise) {
-      setIsWaiting(true)
-      const answer = await ask({ character: character.name, target: target.name, attack: move.name })
-      setIsWaiting(false)
+    setParts(null)
+    let passed = []
+    if (move.check) {
+      const question = { attack: move.name, targets: struck.map(({ target: { name } }) => name) }
+      setAsked(question)
+      const answer = await ask({ ...question, character: character.name })
+      setAsked(null)
       if (!answer) return // cancelled
-      isAvoided = answer.hasPassed
+      passed = answer.passed
     }
     onUsed()
-    if (isAvoided) {
-      update({ target, rear, isAvoided })
+    const stance = knownStances(character).find(({ key }) => key === held.stance)
+    const hits = struck.map(({ target: one, isRear }, i) => ({ target: one, rear: isRear, hasPassed: passed[i] === true }))
+    if (move.check?.avoids && hits[0].hasPassed) { // these have one target
+      update(hits.map(({ target: one, rear: isRear }) => ({ target: one, rear: isRear, isAvoided: true })))
       return
     }
-    const stance = knownStances(character).find(({ key }) => key === held.stance)
-    const setup = {
-      ...weapon, target, rear, extraDamage, ferocityLevel,
+    const setups = hits.map(({ target: one, rear: isRear, hasPassed }) => ({
+      ...weapon, target: one, rear: isRear, isHalved: hasPassed, extraDamage, ferocityLevel,
       waveRank: stance?.key === 'wave' ? stance.rank : 0,
       stoneRank: stance?.key === 'stone' ? stance.rank : 0,
       hasBackstab: (parseInt(character.martialSkills?.Backstab?.rank) || 0) > 0,
       damageBonus: stats.damageBonus,
       hasCommittedStrikes: stats.committedStrikesRank > 0,
       hasForm: Boolean(stats.activeForm),
-    }
-    update({ target, rear, isAvoided, setup, ...replayDamage(setup) })
+    }))
+    update(rollEach(setups, move.isOneRoll).map(part => ({ target: part.setup.target, rear: part.setup.rear, isAvoided: false, ...part })))
   }
-  const pick = (location) => update({ ...attack, ...replayDamage(attack.setup, pickPart(attack.rolled, pending.hand, location)) })
-
-  const results = attack?.progress?.results ?? []
 
   return (
     <div style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 8, padding: '14px 18px', fontFamily: 'Georgia, serif' }}>
@@ -105,26 +106,28 @@ export default function MovementAttack({ character, stats, held, ferocity, move,
         {move.summary}. Made at the end of your movement, with a MoV of 0.
       </div>
 
-      <fieldset disabled={isWaiting} style={{ border: 0, margin: 0, padding: 0, minWidth: 0 }}>
+      <fieldset disabled={asked !== null} style={{ border: 0, margin: 0, padding: 0, minWidth: 0 }}>
         <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'flex-end', marginBottom: 12 }}>
           <div style={{ flex: '1 1 160px', minWidth: 0 }}>
             <span style={label}>Attacking With</span>
             <div style={{ padding: '6px 0', fontSize: '.95rem', color: 'var(--text)', overflowWrap: 'anywhere' }}>{weaponText(weapon)}</div>
           </div>
-          <label style={{ flex: '1 1 84px' }}>
+          {!hitsMany && <label style={{ flex: '1 1 84px' }}>
             <span style={label}>Attack From</span>
             <select value={rear ? 'rear' : 'front'} onChange={e => setRear(e.target.value === 'rear')} style={field}>
               <option value="front">Front</option>
               <option value="rear">Rear</option>
             </select>
-          </label>
+          </label>}
           <label style={{ flex: '1 1 84px' }}>
             <span style={label}>Extra Damage</span>
             <input type="number" step="1" value={extra} aria-invalid={extraDamage === null} onChange={e => setExtra(e.target.value)}
               style={{ ...field, ...(extraDamage === null ? { border: '1px solid #c94a4a' } : {}) }} />
           </label>
         </div>
-        <TargetPicker targets={targets} status={status} choice={targetChoice} target={target} onChange={onTargetChoice} showExtra={false} />
+        {hitsMany
+          ? <TargetChecklist targets={targets} status={status} choice={several} onChange={setSeveral} max={move.maxTargets} />
+          : <TargetPicker targets={targets} status={status} choice={targetChoice} target={target} onChange={onTargetChoice} showExtra={false} />}
       </fieldset>
 
       <button type="button" onClick={makeAttack} disabled={!canAttack} style={{
@@ -133,44 +136,32 @@ export default function MovementAttack({ character, stats, held, ferocity, move,
         border: `1px solid ${canAttack ? 'var(--gold)' : 'var(--border)'}`,
         color: canAttack ? 'var(--gold2)' : 'var(--text3)',
         cursor: canAttack ? 'pointer' : 'not-allowed',
-      }}>{isWaiting ? 'Waiting for the GM…' : 'Attack'}</button>
+      }}>{asked ? 'Waiting for the GM…' : 'Attack'}</button>
       {problem && <div style={{ marginTop: 6, fontSize: '.8rem', color: 'var(--text3)' }}>{problem}</div>}
 
-      {isWaiting && (
-        <div style={{ marginTop: 10, display: 'flex', flexDirection: 'column', gap: 10, alignItems: 'flex-start' }}>
-          {canAnswer && (
-            <div>
-              <div role="status" style={{ marginBottom: 6, fontSize: '.85rem', color: 'var(--gold2)' }}>
-                If your GM tells you the result, enter it here. Did {target?.name ?? 'the target'} pass an Awareness Check {AWARENESS_CHECK}?
-              </div>
-              <CheckButtons onAnswer={hasPassed => give({ hasPassed })} />
-            </div>
-          )}
-          <button type="button" onClick={cancel} style={{ ...smallButton, color: 'var(--text2)' }}>Cancel Attack</button>
-        </div>
-      )}
+      {asked && <WaitingForCheck ask={asked} canAnswer={canAnswer} give={give} cancel={cancel} />}
 
-      {attack && (
+      {parts && (
         <div aria-live="polite" style={{ marginTop: 14 }}>
-          <div style={{ marginBottom: 8, fontSize: '.85rem', color: 'var(--text2)', overflowWrap: 'anywhere' }}>
-            Against {attack.target.name}{attack.rear ? ', from the rear' : ''}
-          </div>
-          {attack.isAvoided && <div style={{ color: '#ff6b5e', fontWeight: 700, overflowWrap: 'anywhere' }}>{attack.target.name} passed the check and avoids it.</div>}
-          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-            {[...results, pending].filter(Boolean).map((hand, i) => (
-              <DamageHand key={hand.hand} hand={hand} before={results[i - 1]} targetName={attack.target.name}
-                title={attack.setup.offIndex === null || attack.setup.offIndex === attack.setup.mainIndex ? 'Damage' : undefined} />
-            ))}
-          </div>
-          {pending && (
-            <div style={{ marginTop: 10, padding: '10px 12px', border: '1px solid var(--gold)', borderRadius: 6 }}>
-              <div style={{ marginBottom: 8, color: 'var(--gold2)', fontSize: '.9rem' }}>{pending.label} can hit anywhere. Pick a body part:</div>
-              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                {Object.entries(LOCATIONS).map(([key, name]) => (
-                  <button key={key} type="button" onClick={() => pick(key)} style={smallButton}>{name}</button>
-                ))}
+          {parts.map(({ target: one, rear: isRear, isAvoided, setup, progress }, index) => (
+            <div key={one.id ?? index} style={index > 0 ? { marginTop: 12 } : {}}>
+              <div style={{ marginBottom: 8, fontSize: '.85rem', color: 'var(--text2)', overflowWrap: 'anywhere' }}>
+                Against {one.name}{isRear ? ', from the rear' : ''}
               </div>
+              {isAvoided && <div style={{ color: '#ff6b5e', fontWeight: 700, overflowWrap: 'anywhere' }}>{one.name} passed the check and avoids it.</div>}
+              {progress && (
+                <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+                  {[...progress.results, progress.waiting].filter(Boolean).map((hand, i) => (
+                    <DamageHand key={hand.hand} hand={hand} before={progress.results[i - 1]} targetName={one.name}
+                      title={setup.offIndex === null || setup.offIndex === setup.mainIndex ? 'Damage' : undefined} />
+                  ))}
+                </div>
+              )}
             </div>
+          ))}
+          {pendingPart && (
+            <PartPicker weapon={pendingPart.progress.waiting.label} targetName={parts.length > 1 ? pendingPart.target.name : ''}
+              onPick={location => update(pickNext(parts, location))} />
           )}
         </div>
       )}

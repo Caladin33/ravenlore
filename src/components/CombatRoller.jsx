@@ -88,13 +88,15 @@ export function MovBanner({ fight: { mov, winner, isHalved }, text, forDefender 
 // ── ROLLER ────────────────────────────────────────────────────────────────────
 // held: the weapons and stance from heldWeapons(). ferocity: { active, level }. Both are set in the Equip area.
 // special: the special attack being made, from specialAttacks(), or null. Ones that only defend have no damage roll.
-// spent: { name, cost } of a movement attack just made, or null. Its actions come off the first roll.
+// spent: { name, cost, endsDamage } of a movement attack just made, or null. Its actions come off the first roll,
+//   and endsDamage means that combat has no damage roll.
 // onRolled: runs after each roll
 export default function CombatRoller({ character, stats, held, ferocity, special = null, spent = null, onRolled, targetChoice, onTargetChoice }) {
   const usualActions = DEFAULT_ACTIONS - (special?.cost ?? 0)
   const [actions, setActions] = useState(Math.max(MIN_ACTIONS, usualActions - (spent?.cost ?? 0)))
   const [result, setResult] = useState(null)
   const [hit, setHit] = useState(NO_HIT) // MoV and crits for the damage roll
+  const [noDamageAfter, setNoDamageAfter] = useState(null) // the name of an attack that rules out damage in the last combat rolled
   const [isRolling, setIsRolling] = useState(false) // waiting for the target's roll
   const askNpcRoll = useNpcRoll(character.campaignId)
   const { shareRoll } = useCampaignRolls(character.campaignId)
@@ -145,13 +147,16 @@ export default function CombatRoller({ character, stats, held, ferocity, special
     }
     shareRoll(character.name, opposed)
     if (spent) setActions(usualActions)
+    setNoDamageAfter(spent?.endsDamage ? spent.name : null)
     onRolled()
   }
 
   // Crits and MoV belong to the target that was rolled against
   const chooseTarget = (choice) => { onTargetChoice(choice); setHit(NO_HIT) }
 
-  const damageNote = hit.lostBy > 0 ? `You lost by ${hit.lostBy}${special ? `, so ${special.name} has no effect` : ''}. Only roll damage for an opportunity or reckless attack.`
+  const noDamageName = spent?.endsDamage ? spent.name : noDamageAfter
+  const damageNote = noDamageName ? `You used ${noDamageName}, so you don't roll damage in this combat.`
+    : hit.lostBy > 0 ? `You lost by ${hit.lostBy}${special ? `, so ${special.name} has no effect` : ''}. Only roll damage for an opportunity or reckless attack.`
     : isExtra ? 'Extra attacker: type in your MoV.'
       : target && !target.attack ? `${target.name} has no attack stats, so it won't roll. Type in your MoV.` : ''
 

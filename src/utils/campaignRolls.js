@@ -37,7 +37,7 @@ const SHOT_EVENT = 'shot'
 const ASK_PENALTY_EVENT = 'penalty-ask'
 const PENALTY_EVENT = 'penalty-answer'
 const PENALTY_CANCEL_EVENT = 'penalty-cancel'
-// A player makes a surprise attack: the GM says whether the target's check avoids it, in the same way
+// A player makes an attack that gives targets a check: the GM says which targets pass their check, in the same way
 const ASK_CHECK_EVENT = 'check-ask'
 const CHECK_EVENT = 'check-answer'
 const CHECK_CANCEL_EVENT = 'check-cancel'
@@ -565,7 +565,7 @@ export function useCampaignTargets(campaignId) {
 }
 
 // Player's side of a question for the GM. kind: 'penalty' or 'check'.
-// ask() resolves to { penalty } or { hasPassed }, or null if cancelled.
+// ask() resolves to { penalty } or { passed }, or null if cancelled.
 // canAnswer: the GM hasn't answered, so the player can, with give().
 // Without a campaign there is nobody to ask, so a store that never connects is used.
 export function useAskGm(campaignId, kind) {

@@ -25,7 +25,7 @@ export default function AttackPanel({ character, stats, ferocity }) {
   const [targetChoice, setTargetChoice] = useState({ id: '', custom: null, isExtra: false })
 
   // The last movement attack that cost an action, until the next combat roll
-  const [spent, setSpent] = useState(null) // { name, cost }
+  const [spent, setSpent] = useState(null) // { name, cost, endsDamage }
 
   const held = heldWeapons(character, stats)
   const melee = specialAttacks(character, held)
@@ -86,7 +86,7 @@ export default function AttackPanel({ character, stats, ferocity }) {
       )}
       {move && (
         <MovementAttack key={`${move.name} ${loadout}`} character={character} stats={stats} held={held} ferocity={ferocity} move={move}
-          targetChoice={targetChoice} onTargetChoice={setTargetChoice} onUsed={() => { if (move.cost > 0) setSpent({ name: move.name, cost: move.cost }) }} />
+          targetChoice={targetChoice} onTargetChoice={setTargetChoice} onUsed={() => { if (move.cost > 0) setSpent(move) }} />
       )}
       {special && melee.usable.includes(special) && (
         <CombatRoller key={`${special.name} ${loadout}`} character={character} stats={stats} held={held} ferocity={ferocity} special={special} spent={spent} onRolled={() => setSpent(null)}

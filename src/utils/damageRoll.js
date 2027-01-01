@@ -83,6 +83,9 @@ export function locate(targeting) {
   return { place: 'anywhere', crits: 2 }
 }
 
+// Half damage is halved before shields and armor, rounded down
+const halve = (total, isHalved) => (isHalved ? Math.floor(total / 2) : total)
+
 // Rolls targeting and damage for one hand. Nothing is taken off the target yet.
 // special: a special attack made with this hand, or null: { name, and any of
 //   damage, precision (bonuses), noPrecision, halvePrecision, doubleShield (true) }
@@ -131,7 +134,8 @@ export function rollTargeting({ hand, slot, crits, committed = 0, special = null
     targeting,
     place,
     crits: { rolled: crits, rear: critsFromRear, location: critsFromLocation, total: critCount },
-    damage: { ...damage, total: Math.max(0, total) },
+    damage: { ...damage, total: halve(Math.max(0, total), attack.isHalved) },
+    isHalved: attack.isHalved,
     bypass: slot.armorBypass + movBonus(slot.movBypassRate, mov),
     breaches: slot.breaches,
     special: special?.name ?? null,
@@ -237,6 +241,8 @@ function advance(progress, roll) {
 // slots, mainIndex and offIndex work as in rollCombat().
 // special: a special attack, or null: { name, main, offhand }, where each hand is null or
 //   what rollTargeting() takes
+// isHalved: the target takes half damage
+// onlyHand: 'main' or 'offhand' if the other hand doesn't attack this target, or null
 // Returns { results, waiting, target, ... }:
 //   results  finished hands, offhand first
 //   waiting  a hand that hit "Anywhere": call chooseLocation() to carry on
@@ -244,7 +250,8 @@ function advance(progress, roll) {
 export function rollDamage({
   slots, mainIndex, offIndex = null, target, mov = 0, mainCrits = 0, offCrits = 0,
   rear = false, hasBackstab = false, waveRank = 0, stoneRank = 0, extraDamage = 0,
-  damageBonus = 0, hasCommittedStrikes = false, ferocityLevel = null, hasForm = false, special = null, roll = rollDie,
+  damageBonus = 0, hasCommittedStrikes = false, ferocityLevel = null, hasForm = false, special = null,
+  isHalved = false, onlyHand = null, roll = rollDie,
 }) {
   const main = slots[mainIndex]
   if (!main || main.error) throw new Error('Choose a main hand weapon')
@@ -258,14 +265,14 @@ export function rollDamage({
   const off = offIndex === null || offIndex === mainIndex || offIndex === SHIELD_SLOT ? null : slots[offIndex]
   const specialFor = (hand) => (special?.[hand] ? { ...special[hand], name: special.name } : null)
   const queue = []
-  if (off && !off.error) queue.push({ hand: 'offhand', slot: off, crits: offCrits, special: specialFor('offhand') })
-  queue.push({
+  if (off && !off.error && onlyHand !== 'main') queue.push({ hand: 'offhand', slot: off, crits: offCrits, special: specialFor('offhand') })
+  if (onlyHand !== 'offhand') queue.push({
     hand: 'main', slot: main, crits: mainCrits, special: specialFor('main'),
     committed: committedStrikesBonus({ slot: main, mainIndex, offIndex, hasSkill: hasCommittedStrikes, damageBonus }),
   })
 
   const attack = {
-    mov, rear, hasBackstab, waveRank, stoneRank, extraDamage,
+    mov, rear, hasBackstab, waveRank, stoneRank, extraDamage, isHalved,
     ferocity: ferocityDamage(ferocityLevel, hasForm),
   }
   return advance({ attack, queue, target, waiting: null, results: [] }, roll)
@@ -283,14 +290,14 @@ const signed = (value) => (value < 0 ? `- ${-value}` : `+ ${value}`)
 
 // "2d8 (3 + 6) + 4 weapon + 16 from 1 crit"
 // marginName: what the bonus for winning well is called, 'MoV' or 'Hit Surplus'
-export function damageText({ damage, crits, special }, marginName = 'MoV') {
+export function damageText({ damage, crits, special, isHalved }, marginName = 'MoV') {
   const parts = [
     [damage.weapon, 'weapon'], [damage.mov, marginName], [damage.stone, 'Stone Stance'], [damage.extra, 'extra'],
     [damage.committed, 'Committed Strikes'], [damage.special, special], [damage.ferocity, 'Ferocity'],
     [damage.crits, `from ${crits.total} crit${crits.total === 1 ? '' : 's'}`],
   ]
   const added = parts.filter(([value]) => value !== 0).map(([value, name]) => ` ${signed(value)} ${name}`)
-  return `${damage.die} (${damage.dice.join(' + ')})${added.join('')}`
+  return `${damage.die} (${damage.dice.join(' + ')})${added.join('')}${isHalved ? ', halved' : ''}`
 }
 
 // "Torso", "Shield, then Torso", "Anywhere: Head"
@@ -357,7 +364,8 @@ function cleanDamageHand(hand) {
   if (!count || !Array.isArray(damage.dice) || damage.dice.length !== Number(count)) return null
   if (!damage.dice.every(die => isCount(die) && die >= 1 && die <= Number(sides))) return null
   if (!DAMAGE_PARTS.every(part => isInt(damage[part])) || !isCount(crits?.rolled) || !isCount(crits.rear)) return null
-  const total = Math.max(0, [...damage.dice, ...DAMAGE_PARTS.map(part => damage[part])].reduce((sum, n) => sum + n, 0))
+  const isHalved = hand.isHalved === true
+  const total = halve(Math.max(0, [...damage.dice, ...DAMAGE_PARTS.map(part => damage[part])].reduce((sum, n) => sum + n, 0)), isHalved)
 
   const targeting = d20 + precision - evasion
   const { place, crits: critsFromLocation } = locate(targeting)
@@ -387,6 +395,7 @@ function cleanDamageHand(hand) {
     shieldBroken: hand.shieldBroken,
     special: cleanText(hand.special, 40) || null,
     doubleShield,
+    isHalved,
     effectiveAR: hand.effectiveAR,
     naturalAR: hand.naturalAR,
   }
@@ -399,7 +408,7 @@ export function cleanDamageRoll(roll) {
   const hands = roll.hands.slice(0, 3).map(cleanDamageHand)
   if (hands.includes(null)) return null
   const order = hands.map(hand => hand.hand).join()
-  if (order !== 'main' && order !== 'offhand,main') return null
+  if (!['main', 'offhand', 'offhand,main'].includes(order)) return null
   return {
     id,
     kind: 'damage',

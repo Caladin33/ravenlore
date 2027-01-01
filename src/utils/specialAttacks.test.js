@@ -4,9 +4,10 @@ import {
   DESPERATE_EVASION, FEND_OFF, SHIELD_SLOT, UNARMED_SLOT, cleanCombatRoll, cleanSide, fightOutcome, marginOfVictory, noRoll, rollCombat,
 } from './combatRoll.js'
 import { LOCATIONS, chooseLocation, cleanDamageRoll, damageText, outcomeLines, resolveDamage, rollDamage } from './damageRoll.js'
-import { cleanNpcAnswer, cleanNpcAsk, limitMargin } from './gmAdjust.js'
+import { cleanNpcAnswer, cleanNpcAsk, limitMargin, pickNext, rollEach } from './gmAdjust.js'
+import { chosenTargets } from './targets.js'
 import {
-  cleanCheckAnswer, cleanCheckAsk, cleanMove, defenseTactics, moveText, movementAttacks, pushText, rangedSpecials, specialAttacks,
+  attackCheck, cleanCheckAnswer, cleanCheckAsk, cleanMove, defenseTactics, moveText, movementAttacks, pushText, rangedSpecials, specialAttacks,
 } from './specialAttacks.js'
 
 const weapon = (name, weaponClass, mark = 'none') => ({
@@ -345,24 +346,118 @@ test('Leap Attack adds the full damage bonus once more, and Committed Strikes st
 })
 
 test('shared movement attacks are checked', () => {
-  const hands = strike('Kick', hold(sword))
-  const kick = { id: 'a', character: 'Joe', target: 'Goblin 3', attack: 'Kick', rear: false, hands }
+  const result = { target: 'Goblin 3', rear: false, hands: strike('Kick', hold(sword)) }
+  const kick = { id: 'a', character: 'Joe', attack: 'Kick', results: [result] }
+  const withResult = (change, attack = 'Kick') => ({ ...kick, attack, results: [{ ...result, ...change }] })
   const clean = cleanMove({ ...kick, cost: 9, mov: 8 })
-  assert.deepEqual([clean.kind, clean.attack, clean.cost, clean.isAvoided, clean.hands.length, clean.mov], ['move', 'Kick', 1, false, 1, undefined])
+  assert.deepEqual([clean.kind, clean.attack, clean.cost, clean.results.length, clean.mov], ['move', 'Kick', 1, 1, undefined])
+  assert.deepEqual([clean.results[0].isAvoided, clean.results[0].hands.length], [false, 1])
   assert.deepEqual(cleanMove(JSON.parse(JSON.stringify(clean))), clean)
-  assert.deepEqual(cleanMove({ ...kick, isAvoided: true, hands: [] }).hands, [])
-  const bad = [null, {}, { ...kick, id: '' }, { ...kick, attack: 'toString' }, { ...kick, attack: ['Kick'] }, { ...kick, rear: 1 }, { ...kick, hands: [] },
-    { ...kick, hands: null }, { ...kick, isAvoided: true }, { ...kick, attack: 'Leap Attack', isAvoided: true, hands: [] }]
+  assert.deepEqual(cleanMove(withResult({ isAvoided: true, hands: [] })).results[0].hands, [])
+  const bad = [null, {}, { ...kick, id: '' }, { ...kick, attack: 'toString' }, { ...kick, attack: ['Kick'] }, { ...kick, attack: 'Sweeping Blow' },
+    { ...kick, results: null }, { ...kick, results: [] }, { ...kick, results: [null] }, { ...kick, results: [result, result] },
+    withResult({ rear: 1 }), withResult({ hands: [] }), withResult({ hands: null }), withResult({ isAvoided: true }),
+    withResult({ isAvoided: true, hands: [] }, 'Leap Attack'), withResult({ isAvoided: true, hands: [] }, 'Sweep')]
   bad.forEach((item, i) => assert.equal(cleanMove(item), null, `case ${i}`))
-  assert.equal(moveText('Kick', 'Goblin 3'), 'kicks Goblin 3')
+  const several = (attack, count) => cleanMove({ ...kick, attack, results: Array(count).fill(result) })?.results.length ?? null
+  assert.deepEqual([several('Sweep', 2), several('Sweep', 3), several('Whirlwind', 30), several('Whirlwind', 31)], [2, null, 30, null])
 })
 
-test('checks the messages about an Awareness Check', () => {
-  const ask = { id: 'a', character: 'Joe', target: 'Goblin 3', attack: 'Kick' }
+test('checks the messages about a target\'s check', () => {
+  const ask = { id: 'a', character: 'Joe', attack: 'Kick', targets: ['Goblin 3'] }
   assert.deepEqual(cleanCheckAsk({ ...ask, extra: 1 }), ask)
-  for (const bad of [null, {}, { ...ask, id: 4 }, { ...ask, character: '' }, { ...ask, target: null }, { ...ask, attack: 'Win' }, { ...ask, attack: 'Leap Attack' }]) {
+  const two = { ...ask, attack: 'Sweeping Blow', targets: ['Goblin 1', 'Goblin 2'] }
+  assert.deepEqual(cleanCheckAsk(two), two)
+  for (const bad of [null, {}, { ...ask, id: 4 }, { ...ask, character: '' }, { ...ask, targets: null }, { ...ask, targets: [] }, { ...ask, targets: [''] },
+    { ...ask, targets: [null] }, { ...ask, targets: ['A', 'B'] }, { ...two, targets: ['A', 'B', 'C'] }, { ...ask, attack: 'Win' },
+    { ...ask, attack: 'Leap Attack' }, { ...ask, attack: 'Heavy Blow' }, { ...ask, attack: 'Whirling Dervish' }]) {
     assert.equal(cleanCheckAsk(bad), null)
   }
-  assert.deepEqual(cleanCheckAnswer({ id: 'a', hasPassed: false, extra: 1 }), { id: 'a', hasPassed: false })
-  for (const bad of [null, {}, { id: 'a' }, { id: 'a', hasPassed: 'no' }, { hasPassed: true }]) assert.equal(cleanCheckAnswer(bad), null)
+  assert.deepEqual(cleanCheckAnswer({ id: 'a', passed: [false, true], extra: 1 }), { id: 'a', passed: [false, true] })
+  for (const bad of [null, {}, { id: 'a' }, { id: 'a', passed: true }, { id: 'a', passed: [] }, { id: 'a', passed: ['no'] }, { id: 'a', passed: Array(31).fill(true) }, { passed: [true] }]) {
+    assert.equal(cleanCheckAnswer(bad), null)
+  }
+  assert.equal(moveText('Kick', ['Goblin 3']), 'kicks Goblin 3')
+  assert.equal(moveText('Whirlwind', ['Goblin 1', 'Goblin 2', 'Orc']), 'whirls through Goblin 1, Goblin 2 and Orc')
+  assert.deepEqual([attackCheck('Kick').avoids, attackCheck('Sweeping Blow').avoids, attackCheck('Leap Attack')], [true, false, null])
+})
+
+// ── SEVERAL TARGETS ───────────────────────────────────────────────────────────
+const SWEEPS = { Sweep: 1, Whirlwind: 1, 'Whirling Dervish': 1 }
+const sweepNames = (held) => moves(held, SWEEPS).usable.map(({ name }) => name)
+const fromDice = (...values) => () => values.shift()
+
+test('sweeps depend on what is held', () => {
+  const marked = (mark) => weapon('Great Sword', 'Long', mark)
+  assert.deepEqual(sweepNames(hold(marked('none'), 'both')), ['Whirlwind'])
+  for (const mark of ['fox', 'serpent', 'heron']) assert.deepEqual(sweepNames(hold(marked(mark), 'both')), ['Sweep', 'Whirlwind'], mark)
+  assert.deepEqual(sweepNames(hold(weapon('Staff', 'Long', 'fox'), 'both')), [], 'not a Committed Strikes weapon')
+  assert.deepEqual(sweepNames(hold(sword)), [])
+  assert.deepEqual(sweepNames(hold(sword, 'shield')), [])
+  assert.deepEqual(sweepNames(hold(sword, dagger)), ['Whirling Dervish'])
+  assert.deepEqual(sweepNames(hold(weapon('Unarmed', 'Quick'), weapon('Unarmed', 'Quick'))), ['Whirling Dervish'])
+  assert.deepEqual(sweepNames(hold(null)), [], 'two empty hands are one attack')
+  const sweeper = fighter({ 'Sweeping Blow': 1 })
+  assert.deepEqual(names(hold(sword), sweeper), ['Sweeping Blow'])
+  assert.deepEqual(names(hold(null), sweeper), [])
+  const mixed = find('Sweeping Blow', hold(sword, weapon('Unarmed', 'Quick')), sweeper)
+  assert.deepEqual([mixed.cost, mixed.maxTargets, mixed.main !== null, mixed.offhand], [1, 2, true, null])
+})
+
+test('half damage is halved before shields and armor, rounded down', () => {
+  const hit = (isHalved, die, against = target()) =>
+    rollDamage({ ...hold(sword), target: against, isHalved, roll: (sides) => (sides === 20 ? 5 : die) }).results[0]
+  assert.deepEqual([1, 2, 3, 4].map(die => hit(true, die).damage.total), [1, 2, 2, 3], '3, 4, 5 and 6 halved')
+  assert.equal(hit(true, 8, target({ ar: Object.fromEntries(Object.keys(LOCATIONS).map(part => [part, 2])) })).hpLost, 3)
+  assert.match(damageText(hit(true, 4)), /, halved$/)
+  assert.doesNotMatch(damageText(hit(false, 4)), /halved/)
+  const shared = { id: 'a', mov: 0, rear: false, hands: [hit(true, 4)] }
+  assert.deepEqual([cleanDamageRoll(shared).hands[0].damage.total, cleanDamageRoll(shared).hands[0].isHalved], [3, true])
+  assert.equal(cleanDamageRoll({ ...shared, hands: [{ ...hit(false, 4), isHalved: true }] }), null, 'more HP lost than half the damage')
+})
+
+test('one roll for everyone: the same dice against each target\'s own defenses', () => {
+  const base = { ...hold(sword, dagger) }
+  // Offhand d20 and damage, then main
+  const parts = rollEach([
+    { ...base, target: target({ evasion: 0 }) }, { ...base, target: target({ evasion: 6 }), isHalved: true }, { ...base, target: target({ evasion: 40 }) },
+  ], true, fromDice(18, 3, 7, 5))
+  for (const { rolled } of parts) assert.deepEqual([rolled.offhand.d20, rolled.offhand.dice, rolled.main.d20, rolled.main.dice], [18, [3], 7, [5]])
+  assert.equal(parts[0].progress.waiting.hand, 'offhand', '18 + 4 hits anywhere')
+  assert.deepEqual(parts[1].progress.results.map(({ place, damage }) => [place, damage.total]), [['lLeg', 2], ['torso', 3]])
+  assert.deepEqual(parts[2].progress.results.map(({ place, evasion }) => [place, evasion]), [['torso', 20], ['shield', 20]], '20 Evasion at most')
+  const picked = pickNext(parts, 'head')
+  assert.deepEqual(picked[0].progress.results.map(({ location, damage }) => [location, damage.total]), [['head', 5], ['torso', 7]])
+  assert.equal(picked[1], parts[1], 'the others are left alone')
+})
+
+test('picks are asked for one target at a time', () => {
+  const setup = { ...hold(sword), target: target({ evasion: 0 }) }
+  let parts = rollEach([setup, setup], true, fromDice(20, 4))
+  assert.equal(parts.filter(({ progress }) => progress.waiting).length, 2)
+  parts = pickNext(pickNext(parts, 'head'), 'rArm')
+  assert.deepEqual(parts.map(({ progress }) => progress.results[0].location), ['head', 'rArm'])
+})
+
+test('Whirling Dervish rolls again for each target', () => {
+  const setup = { ...hold(sword), target: target() }
+  const parts = rollEach([setup, setup], false, fromDice(3, 1, 9, 8))
+  assert.deepEqual(parts.map(({ rolled }) => [rolled.main.d20, rolled.main.dice[0]]), [[3, 1], [9, 8]])
+})
+
+test('a hand that can\'t sweep leaves the second target alone', () => {
+  const base = hold(sword, dagger)
+  for (const [onlyHand, d20] of [['main', 7], ['offhand', 2]]) {
+    const parts = rollEach([{ ...base, target: target() }, { ...base, target: target(), onlyHand }], true, fromDice(2, 3, 7, 5))
+    assert.deepEqual(parts[0].progress.results.map(({ hand }) => hand), ['offhand', 'main'])
+    assert.deepEqual(parts[1].progress.results.map(hand => [hand.hand, hand.d20]), [[onlyHand, d20]])
+    assert.ok(cleanDamageRoll({ id: 'a', mov: 0, rear: false, hands: parts[1].progress.results }))
+  }
+})
+
+test('chosen targets keep the list\'s order, and leave out removed and already attacked ones', () => {
+  const [a, b, c] = ['a', 'b', 'c'].map(id => ({ id }))
+  const choice = { picked: [{ id: 'c', isRear: true }, { id: 'gone', isRear: false }, { id: 'a', isRear: false }], customs: [c] }
+  assert.deepEqual(chosenTargets([a, b], choice), [{ target: a, isRear: false }, { target: c, isRear: true }])
+  assert.deepEqual(chosenTargets([a, b], choice, 'a'), [{ target: c, isRear: true }])
 })

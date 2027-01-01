@@ -102,6 +102,33 @@ export function replayDamage(setup, rolled = {}, roll = rollDie) {
   return { progress, rolled: all }
 }
 
+// The same attack on several targets: one setup each.
+// isOneRoll: everyone faces the same d20 and damage dice. Otherwise each gets a new roll.
+// Returns [{ setup, rolled, progress }]
+export function rollEach(setups, isOneRoll, roll = rollDie) {
+  let shared = {}
+  if (isOneRoll) {
+    // Roll every hand now, even if the first target has a body part to pick before the next hand
+    let first = replayDamage({ ...setups[0], onlyHand: null }, {}, roll)
+    while (first.progress.waiting) {
+      first = replayDamage({ ...setups[0], onlyHand: null }, pickPart(first.rolled, first.progress.waiting.hand, 'torso'), roll)
+    }
+    shared = Object.fromEntries(Object.entries(first.rolled).map(([hand, rolled]) => [hand, { ...rolled, picked: null }]))
+  }
+  return setups.map(setup => {
+    const { onlyHand } = setup
+    const rolled = onlyHand && shared[onlyHand] ? { [onlyHand]: shared[onlyHand] } : shared
+    return { setup, ...replayDamage(setup, rolled, roll) }
+  })
+}
+
+// The same list after a body part is picked for the first hit that needs one
+export function pickNext(parts, location) {
+  const next = parts.find(({ progress }) => progress.waiting)
+  return parts.map(part => (part !== next ? part
+    : { ...part, ...replayDamage(part.setup, pickPart(part.rolled, part.progress.waiting.hand, location)) }))
+}
+
 export const pickPart = (rolled, hand, picked) => ({ ...rolled, [hand]: { ...rolled[hand], picked } })
 export const pickD20 = (rolled, hand, d20) => ({ ...rolled, [hand]: { ...rolled[hand], d20, picked: null } })
 

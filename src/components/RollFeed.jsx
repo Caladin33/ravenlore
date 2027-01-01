@@ -1,6 +1,6 @@
 import { useCampaignRolls } from '../utils/campaignRolls'
 import { overdrawText } from '../utils/rangedRoll'
-import { AWARENESS_CHECK, moveText, pushText } from '../utils/specialAttacks'
+import { attackCheck, moveText, pushText } from '../utils/specialAttacks'
 import { DamageHand } from './DamageRoller'
 
 const STATUS = {
@@ -57,6 +57,19 @@ function FeedShot({ shot }) {
       {overdrawText(shot) && <div style={{ color: '#ff9f43' }}>{overdrawText(shot)}</div>}
     </>
   )
+}
+
+// An attack at the end of movement: what happened to each target
+function FeedMove({ move }) {
+  return move.results.map(({ target, rear, isAvoided, hands }, index) => (
+    <div key={index}>
+      {move.results.length > 1 && (
+        <div style={{ marginTop: 5, fontSize: '.78rem', color: 'var(--text)', overflowWrap: 'anywhere' }}>{target}{rear ? ', from the rear' : ''}</div>
+      )}
+      {hands.map((hand, i) => <DamageHand key={hand.hand} hand={hand} before={hands[i - 1]} targetName={target} compact />)}
+      {isAvoided && <div style={{ color: '#9ad0ec', fontWeight: 700, overflowWrap: 'anywhere' }}>{target} passes the {attackCheck(move.attack).name} and avoids it</div>}
+    </div>
+  ))
 }
 
 // " · 3 actions · Fend Off", with no actions if they didn't roll
@@ -130,7 +143,7 @@ export default function RollFeed({ campaignId, title = 'Campaign Rolls' }) {
                     </>
                   ) : roll.kind === 'move' ? (
                     <>
-                      <span style={{ overflowWrap: 'anywhere' }}>{moveText(roll.attack, roll.target)}{roll.rear ? ', from the rear' : ''} ({roll.attack})</span>
+                      <span style={{ overflowWrap: 'anywhere' }}>{moveText(roll.attack, roll.results.map(({ target }) => target))}{roll.results.length === 1 && roll.results[0].rear ? ', from the rear' : ''} ({roll.attack})</span>
                       {roll.cost > 0 && <span>{roll.cost} action</span>}
                     </>
                   ) : roll.kind === 'damage' ? (
@@ -152,10 +165,9 @@ export default function RollFeed({ campaignId, title = 'Campaign Rolls' }) {
                   )}
                   <FeedTime roll={roll} />
                 </div>
-                {roll.kind === 'shot' ? <FeedShot shot={roll} /> : roll.hands.map((hand, i) => (roll.kind === 'damage' || roll.kind === 'move'
+                {roll.kind === 'shot' ? <FeedShot shot={roll} /> : roll.kind === 'move' ? <FeedMove move={roll} /> : roll.hands.map((hand, i) => (roll.kind === 'damage'
                   ? <DamageHand key={hand.hand} hand={hand} before={roll.hands[i - 1]} targetName={roll.target} compact />
                   : <FeedHand key={hand.hand} hand={hand} />))}
-                {roll.isAvoided && <div style={{ color: '#9ad0ec', fontWeight: 700, overflowWrap: 'anywhere' }}>{roll.target} passes an Awareness Check {AWARENESS_CHECK} and avoids it</div>}
                 {roll.defender && <FeedDefender roll={roll} />}
               </div>
             )))}
