@@ -12,6 +12,7 @@ import { cleanEquipReport, describeChanges } from './equipment'
 import { cleanNpcAnswer, cleanNpcAsk, loadNpcLimits, rollNpcDefense } from './gmAdjust'
 import { cleanPenaltyAnswer, cleanPenaltyAsk, cleanShot } from './rangedRoll'
 import { cleanCheckAnswer, cleanCheckAsk, cleanMove } from './specialAttacks'
+import { cleanManaRoll } from './spellRoll'
 import { cleanTargetList, loadTargetList, newId, saveTargetList, targetsKey } from './targets'
 
 const ROLL_EVENT = 'combat-roll'
@@ -45,6 +46,8 @@ const CHECK_CANCEL_EVENT = 'check-cancel'
 const MOVE_EVENT = 'movement-attack'
 // An attribute or skill check
 const CHECK_ROLL_EVENT = 'check-roll'
+// A spellcaster generates mana
+const MANA_EVENT = 'mana-roll'
 // A character changes weapons, stance, form, shield, armor or Ferocity
 const EQUIP_EVENT = 'equip'
 const MAX_ROLLS = 50
@@ -66,7 +69,7 @@ const EMPTY = { rolls: [], status: 'none', targetList: NO_TARGETS, targetsSaved:
 
 // Anyone on the channel can send anything, so every roll is checked and rebuilt.
 // Each kind has its own event and check, and all share one feed.
-const CHECKS = { [ROLL_EVENT]: cleanCombatRoll, [DAMAGE_EVENT]: cleanDamageRoll, [SHOT_EVENT]: cleanShot, [EQUIP_EVENT]: cleanEquipReport, [MOVE_EVENT]: cleanMove, [CHECK_ROLL_EVENT]: cleanCheckRoll }
+const CHECKS = { [ROLL_EVENT]: cleanCombatRoll, [DAMAGE_EVENT]: cleanDamageRoll, [SHOT_EVENT]: cleanShot, [EQUIP_EVENT]: cleanEquipReport, [MOVE_EVENT]: cleanMove, [CHECK_ROLL_EVENT]: cleanCheckRoll, [MANA_EVENT]: cleanManaRoll }
 
 // What a player can ask the GM
 const QUESTIONS = {
@@ -431,6 +434,7 @@ function openChannel(store) {
     .on('broadcast', { event: EQUIP_EVENT }, ({ payload }) => receiveRoll(store, EQUIP_EVENT, payload))
     .on('broadcast', { event: MOVE_EVENT }, ({ payload }) => receiveRoll(store, MOVE_EVENT, payload))
     .on('broadcast', { event: CHECK_ROLL_EVENT }, ({ payload }) => receiveRoll(store, CHECK_ROLL_EVENT, payload))
+    .on('broadcast', { event: MANA_EVENT }, ({ payload }) => receiveRoll(store, MANA_EVENT, payload))
   for (const [kind, { askEvent, answerEvent, cancelEvent }] of Object.entries(QUESTIONS)) {
     channel
       .on('broadcast', { event: askEvent }, ({ payload }) => receiveQuestion(store, kind, payload))
@@ -558,7 +562,11 @@ export function useCampaignRolls(campaignId) {
     if (campaignId) shareRoll(campaignId, CHECK_ROLL_EVENT, character, { check })
   }, [campaignId])
 
-  return { rolls, status, shareRoll: share, shareDamage, shareShot, shareMove, shareCheck }
+  const shareMana = useCallback((character, mana) => {
+    if (campaignId) shareRoll(campaignId, MANA_EVENT, character, { mana })
+  }, [campaignId])
+
+  return { rolls, status, shareRoll: share, shareDamage, shareShot, shareMove, shareCheck, shareMana }
 }
 
 // Only the GM's list should call setTargets: it makes this browser the owner

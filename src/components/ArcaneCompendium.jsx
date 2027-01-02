@@ -2,6 +2,7 @@ import { useState, useMemo, useEffect } from 'react'
 import spells from '../data/spells.json'
 import magicData from '../data/magic.json'
 import ConfirmModal from './ConfirmModal'
+import ManaPanel from './ManaPanel'
 import druidFormsData from '../data/druidForms.json'
 
 const COLORS = {
@@ -343,6 +344,8 @@ export default function ArcaneCompendium({ character, onUpdateCharacter, stats }
           </div>
         </div>
       )}
+
+      <ManaPanel character={character} stats={stats} onUpdateCharacter={onUpdateCharacter} />
 
       {/* Spell Hooks */}
       <SpellHooksSection hookCount={hookCount} hooks={hooks} knownSpells={knownSpells} onChange={setHooks} />

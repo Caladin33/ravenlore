@@ -1,5 +1,6 @@
 import { useCampaignRolls } from '../utils/campaignRolls'
 import { advantageText, checkText } from '../utils/checkRoll'
+import { manaText } from '../utils/spellRoll'
 import { overdrawText } from '../utils/rangedRoll'
 import { attackCheck, moveText, pushText } from '../utils/specialAttacks'
 import { DamageHand } from './DamageRoller'
@@ -60,13 +61,14 @@ function FeedShot({ shot }) {
   )
 }
 
-function FeedCheck({ check }) {
+// One line of working, with its result on the right
+function FeedTotal({ text, total }) {
   return (
     <div style={{ display: 'flex', gap: 10, justifyContent: 'space-between', alignItems: 'baseline' }}>
       <span style={{ minWidth: 0, overflowWrap: 'anywhere', color: 'var(--text3)', fontSize: '.78rem' }}>
-        {checkText(check)}{check.advantage && ` · ${advantageText(check)}`}
+        {text}
       </span>
-      <span style={{ flexShrink: 0, color: 'var(--gold2)', fontWeight: 600 }}>{check.total}</span>
+      <span style={{ flexShrink: 0, color: 'var(--gold2)', fontWeight: 600 }}>{total}</span>
     </div>
   )
 }
@@ -155,6 +157,8 @@ export default function RollFeed({ campaignId, title = 'Campaign Rolls' }) {
                     </>
                   ) : roll.kind === 'check' ? (
                     <span style={{ overflowWrap: 'anywhere' }}>{roll.check.name} check</span>
+                  ) : roll.kind === 'mana' ? (
+                    <span>generates mana</span>
                   ) : roll.kind === 'move' ? (
                     <>
                       <span style={{ overflowWrap: 'anywhere' }}>{moveText(roll.attack, roll.results.map(({ target }) => target))}{roll.results.length === 1 && roll.results[0].rear ? ', from the rear' : ''} ({roll.attack})</span>
@@ -179,7 +183,8 @@ export default function RollFeed({ campaignId, title = 'Campaign Rolls' }) {
                   )}
                   <FeedTime roll={roll} />
                 </div>
-                {roll.kind === 'shot' ? <FeedShot shot={roll} /> : roll.kind === 'move' ? <FeedMove move={roll} /> : roll.kind === 'check' ? <FeedCheck check={roll.check} /> : roll.hands.map((hand, i) => (roll.kind === 'damage'
+                {roll.kind === 'shot' ? <FeedShot shot={roll} /> : roll.kind === 'move' ? <FeedMove move={roll} /> : roll.kind === 'check' ? <FeedTotal text={[checkText(roll.check), advantageText(roll.check)].filter(Boolean).join(' · ')} total={roll.check.total} />
+                  : roll.kind === 'mana' ? <FeedTotal text={manaText(roll.mana)} total={roll.mana.total} /> : roll.hands.map((hand, i) => (roll.kind === 'damage'
                   ? <DamageHand key={hand.hand} hand={hand} before={roll.hands[i - 1]} targetName={roll.target} compact />
                   : <FeedHand key={hand.hand} hand={hand} />))}
                 {roll.defender && <FeedDefender roll={roll} />}

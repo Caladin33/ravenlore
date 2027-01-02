@@ -8,6 +8,7 @@ import druidFormsData from '../data/druidForms.json'
 import generalSkillsData from '../data/generalSkills.json'
 import { getRace } from '../utils/raceUtils'
 import { rangedBonuses } from './rangedRoll.js'
+import { averageMana } from './spellRoll.js'
 // ─────────────────────────────────────────────
 // LOOKUP TABLES
 // ─────────────────────────────────────────────
@@ -87,17 +88,8 @@ const RANGED_MARKS = {
 }
 
 // ─────────────────────────────────────────────
-// MANA MEAN TABLE
+// WEAVING DICE
 // ─────────────────────────────────────────────
-
-const MANA_MEANS = {
-  d3:  [2.0, 2.0, 2.0, 2.0, 2.0],
-  d4:  [2.5, 3.0, 3.0, 3.0, 3.0],
-  d6:  [3.5, 4.0, 4.5, 4.5, 4.5],
-  d8:  [4.5, 5.0, 5.5, 6.0, 6.0],
-  d10: [5.5, 6.0, 6.5, 7.0, 7.5],
-  d12: [6.5, 7.0, 7.5, 8.0, 8.5],
-}
 
 const DIE_UPGRADE = { d3: 'd4', d4: 'd6', d6: 'd8', d8: 'd10', d10: 'd12', d12: 'd12' }
 const MASTERY_TO_DIE = [null, 'd3', 'd4', 'd4', 'd6', 'd6', 'd8', 'd8', 'd10', 'd10']
@@ -436,7 +428,6 @@ const platePerLoc = {}
   const colors = ['chaos', 'chi', 'elemental', 'order', 'will']
   const masteryRanks = { chaos: chaosMastery, chi: chiMastery, elemental: elemMastery, order: orderMastery, will: willMasteryRank }
 
-  let manaMean = 0
   const weavingDice = {}
 
   for (const color of colors) {
@@ -445,11 +436,13 @@ const platePerLoc = {}
     let die = MASTERY_TO_DIE[rank]
     if (masterWeaverKnown) die = DIE_UPGRADE[die] || die
     weavingDice[color] = die
-    const mean = (MANA_MEANS[die] || MANA_MEANS['d3'])[manaMasteryRank]
-    manaMean += mean + (race.manaPerDieBonus || 0)
   }
-  manaMean += manaFontRank
-  manaMean = Math.round(manaMean * 10) / 10
+  const manaDice = Object.entries(weavingDice).map(([color, die]) => ({ color, sides: parseInt(die.slice(1)) }))
+  const manaRoll = {
+    dice: manaDice, masteryRank: manaMasteryRank,
+    bonuses: { font: manaFontRank, items: parseInt(items.mana) || 0, race: (race.manaPerDieBonus || 0) * manaDice.length },
+  }
+  const manaMean = averageMana(manaRoll)
 
   // ── ARCANE SPELL PRECISION ─────────────────
   const arcaneAimRank      = skillRank(char, 'Arcane Aim')
@@ -749,6 +742,7 @@ const platePerLoc = {}
     spellHooks,
     maxSpellsKnown,
     manaMean,
+    manaRoll,
     weavingDice,
     spellPrecision,
 
