@@ -21,7 +21,7 @@ const SITUATIONS = [{ value: -1, name: 'Disadvantage' }, { value: 0, name: 'Norm
 
 const TITLES = { main: 'Check', attributes: 'Attribute Check', favorites: 'Favorites' }
 
-// One check to roll, with what it adds: "Awareness +14 · Advantage"
+// One check to roll, with what it adds: "Awareness 14 · Advantage"
 function CheckButton({ check, onRoll, disabled }) {
   const value = check.score + check.checkMod
   const advantage = advantageOf(check.level)
@@ -29,7 +29,7 @@ function CheckButton({ check, onRoll, disabled }) {
     <button type="button" disabled={disabled} onClick={() => onRoll(check)}
       style={{ ...goldButton, flex: '1 1 150px', textAlign: 'left', ...(disabled ? { opacity: .5, cursor: 'not-allowed' } : {}) }}>
       {check.name} <span style={{ color: 'var(--text2)', fontSize: '.82rem' }}>
-        {value < 0 ? value : `+${value}`}{advantage && ` · ${advantage === 'advantage' ? 'Advantage' : 'Disadvantage'}`}
+        {value}{advantage && ` · ${advantage === 'advantage' ? 'Advantage' : 'Disadvantage'}`}
       </span>
     </button>
   )
@@ -154,7 +154,7 @@ export default function CheckRoller({ character, stats }) {
   const [isOpen, setIsOpen] = useState(false)
   return (
     <>
-      <button type="button" onClick={() => setIsOpen(true)} style={{ ...goldButton, padding: '7px 16px' }}>Check</button>
+      <button type="button" onClick={() => setIsOpen(true)} style={{ ...goldButton, padding: '7px 16px' }}>Roll Check</button>
       {isOpen && <CheckDialog character={character} stats={stats} onClose={() => setIsOpen(false)} />}
     </>
   )
