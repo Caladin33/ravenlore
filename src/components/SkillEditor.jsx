@@ -3,11 +3,12 @@ import { Shield, Sun, Flame, HeartPlus, Sword, Star } from 'lucide-react'
 import martialSkillsData from '../data/martialSkills.json'
 import generalSkillsData from '../data/generalSkills.json'
 import arcaneSkillsData from '../data/arcaneSkills.json'
-import racesData from '../data/races.json'
+import { getRace } from '../utils/raceUtils'
 import { GeneralSkillCard } from './GeneralSkillCard'
 import { RankedSkillTable, SkillTableRow, THEMES, checkPrereq, RulesHeader } from './RankedSkillTable'
 import SaveConfirmModal from './SaveConfirmModal'
 import ConfirmModal from './ConfirmModal'
+import { calculate } from '../utils/calculator'
 import selfImprovementData from '../data/selfImprovementSkills.json'
 
 const OBSCURE_CATEGORIES = ['infernal', 'lycanthropy', 'animal']
@@ -549,7 +550,7 @@ function BuyAuraModal({ char, stats, arcaneSkillDefs, ownedAuras, auraCap, unspe
 
 // ── HELPERS ───────────────────────────────────────────────────────────────────
 function getEffectiveAttributes(char) {
-  const race = racesData[char.race?.charAt(0).toLowerCase() + char.race?.slice(1).replace(/\s+/g, '') || 'human'] || {}
+  const race = getRace(char.race)
   const attrs = char.attributes || {}
   const ms = char.martialSkills || {}
   const si = char.selfImprovementSkills || {}
@@ -569,7 +570,7 @@ function calcSkillScore(skill, char, attrs) {
   const formula = (skill.freeBase || '').toUpperCase().replace(/\s+/g, '')
   const pts = parseInt(char.generalSkills?.[skill.name]?.pointsInvested) || 0
   const mult = parseInt(skill.costMultiplier) || 1
-  const race = racesData[char.race?.charAt(0).toLowerCase() + char.race?.slice(1).replace(/\s+/g, '') || 'human'] || {}
+  const race = getRace(char.race)
   const racialBonus = race.generalSkillBonus || 0
   let freeBase = 0
   if (formula && formula !== 'NONE' && formula !== '') {
@@ -804,6 +805,13 @@ export default function SkillEditor({ character, onSave, onSubmitPending, onBack
 
   const arcaneSkills = useMemo(() => getAllArcaneSkills(arcaneSkillsData), [])
   const effectiveAttrs = useMemo(() => getEffectiveAttributes(char), [char])
+
+  // Full Trades scores with the changes made here, including items and druid form.
+  // The limits on buying points use calcSkillScore() instead, which leaves those out.
+  const tradeScores = useMemo(() => {
+    try { return calculate(char).tradeScores }
+    catch (e) { console.error('Calculator error:', e); return {} }
+  }, [char])
 
   const pointTotals = useMemo(() => {
     let selfImprovementSpent = 0
@@ -1608,9 +1616,9 @@ const isMobile = typeof window !== 'undefined' && window.matchMedia('(max-width:
             <div>
               {filterSkills(generalSkillsData).map((skill, idx) => {
                 const pts = parseInt(char.generalSkills?.[skill.name]?.pointsInvested) || 0
-                const score = effectiveAttrs ? calcSkillScore(skill, char, effectiveAttrs) : 0
+                const trainedScore = effectiveAttrs ? calcSkillScore(skill, char, effectiveAttrs) : 0
                 const getSkillScore = (name) => { const s = generalSkillsData.find(x => x.name === name); return s ? calcSkillScore(s, char, effectiveAttrs || {}) : 0 }
-                return <GeneralSkillCard key={skill.name} skill={skill} score={score} stats={undefined} character={char} pointsInvested={pts} getSkillScore={getSkillScore} gmMode={gmMode} lockedPoints={lockedPoints} onUpdate={(newPts) => handleUpdate(skill.name, newPts, 'general')} tourId={idx === 0 ? 'skills-acting' : undefined} />
+                return <GeneralSkillCard key={skill.name} skill={skill} score={tradeScores[skill.name] ?? trainedScore} trainedScore={trainedScore} stats={undefined} character={char} pointsInvested={pts} getSkillScore={getSkillScore} gmMode={gmMode} lockedPoints={lockedPoints} onUpdate={(newPts) => handleUpdate(skill.name, newPts, 'general')} tourId={idx === 0 ? 'skills-acting' : undefined} />
               })}
             </div>
           </div>

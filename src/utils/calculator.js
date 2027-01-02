@@ -2,7 +2,6 @@
 // Pure functions — no UI, no side effects.
 // Takes character data + session state, returns all derived stats.
 import attributeData from '../data/attributes.json'
-import racesData from '../data/races.json'
 import weaponsData from '../data/weapons.json'
 import armorData from '../data/armor.json'
 import druidFormsData from '../data/druidForms.json'
@@ -684,7 +683,7 @@ const platePerLoc = {}
     const formula = (skill.freeBase || '').toUpperCase().replace(/\s+/g, '')
     const pts  = parseInt(char.generalSkills?.[skill.name]?.pointsInvested) || 0
     const mult = parseInt(skill.costMultiplier) || 1
-    const race = racesData[char.race?.charAt(0).toLowerCase() + char.race?.slice(1).replace(/\s+/g, '') || 'human'] || {}
+    const race = getRace(char.race)
     const racialBonus = race.generalSkillBonus || 0
     let freeBase = 0
     if (formula && formula !== 'NONE' && formula !== '') {
@@ -700,6 +699,7 @@ const platePerLoc = {}
 
   // Build Roll20-keyed skill score object
   const generalSkillScores = {}
+  const tradeScores = {} // the same scores by skill name
   generalSkillsData.forEach(skill => {
     const key = 'Skill_' + skill.name
       .replace(/&.*$/, '')
@@ -707,6 +707,7 @@ const platePerLoc = {}
       .replace(/[^a-zA-Z0-9_]/g, '')
       .replace(/_+$/, '')
     generalSkillScores[key] = calcGeneralSkillScore(skill)
+    tradeScores[skill.name] = generalSkillScores[key]
   })
     return {
     attributes: {
@@ -716,6 +717,17 @@ const platePerLoc = {}
       aw:  { effective: AW,  checkMod: awCheck,  advantage: advantageFlags.aw,  disadvantage: false },
       chr: { effective: CHR, checkMod: chrCheck, advantage: advantageFlags.chr, disadvantage: false },
       wp:  { effective: WP,  checkMod: wpCheck,  advantage: advantageFlags.wp,  disadvantage: false },
+    },
+
+    // For checks: 1 is normal, and each source of advantage adds 1 or takes 1 away
+    checkAdvantage: {
+      str: 1 + advantageFlags.str,
+      dex: 1 + advantageFlags.dex + skillKnown(char, 'Mindful Motion'),
+      con: 1 + advantageFlags.con - disadvantageFlags.con,
+      aw: 1 + advantageFlags.aw,
+      chr: 1 + advantageFlags.chr,
+      wp: 1 + advantageFlags.wp, // the Elderlings' disadvantage is only on defensive checks
+      skills: 1 + hasMarkOrSymbol(char, 'Passion'),
     },
 
     hp: { torso: torsoHP, leg: legHP, arm: armHP, head: headHP },
@@ -744,6 +756,7 @@ const platePerLoc = {}
     unarmedSlot,
 
     generalSkillScores,
+    tradeScores,
 
     skillPoints: {
       totalEarned:     totalPointsEarned,

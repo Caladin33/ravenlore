@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useSyncExternalStore } from 'react'
 import armorTables from '../data/armor.json'
 import { supabase } from '../supabase'
+import { cleanCheckRoll } from './checkRoll'
 import { cleanDefendAnswer, cleanDefendAsk, cleanHit } from './characterTarget'
 import { cleanCombatRoll } from './combatRoll'
 import { cleanDamageRoll } from './damageRoll'
@@ -42,6 +43,8 @@ const ASK_CHECK_EVENT = 'check-ask'
 const CHECK_EVENT = 'check-answer'
 const CHECK_CANCEL_EVENT = 'check-cancel'
 const MOVE_EVENT = 'movement-attack'
+// An attribute or skill check
+const CHECK_ROLL_EVENT = 'check-roll'
 // A character changes weapons, stance, form, shield, armor or Ferocity
 const EQUIP_EVENT = 'equip'
 const MAX_ROLLS = 50
@@ -63,7 +66,7 @@ const EMPTY = { rolls: [], status: 'none', targetList: NO_TARGETS, targetsSaved:
 
 // Anyone on the channel can send anything, so every roll is checked and rebuilt.
 // Each kind has its own event and check, and all share one feed.
-const CHECKS = { [ROLL_EVENT]: cleanCombatRoll, [DAMAGE_EVENT]: cleanDamageRoll, [SHOT_EVENT]: cleanShot, [EQUIP_EVENT]: cleanEquipReport, [MOVE_EVENT]: cleanMove }
+const CHECKS = { [ROLL_EVENT]: cleanCombatRoll, [DAMAGE_EVENT]: cleanDamageRoll, [SHOT_EVENT]: cleanShot, [EQUIP_EVENT]: cleanEquipReport, [MOVE_EVENT]: cleanMove, [CHECK_ROLL_EVENT]: cleanCheckRoll }
 
 // What a player can ask the GM
 const QUESTIONS = {
@@ -427,6 +430,7 @@ function openChannel(store) {
     .on('broadcast', { event: SHOT_EVENT }, ({ payload }) => receiveRoll(store, SHOT_EVENT, payload))
     .on('broadcast', { event: EQUIP_EVENT }, ({ payload }) => receiveRoll(store, EQUIP_EVENT, payload))
     .on('broadcast', { event: MOVE_EVENT }, ({ payload }) => receiveRoll(store, MOVE_EVENT, payload))
+    .on('broadcast', { event: CHECK_ROLL_EVENT }, ({ payload }) => receiveRoll(store, CHECK_ROLL_EVENT, payload))
   for (const [kind, { askEvent, answerEvent, cancelEvent }] of Object.entries(QUESTIONS)) {
     channel
       .on('broadcast', { event: askEvent }, ({ payload }) => receiveQuestion(store, kind, payload))
@@ -550,7 +554,11 @@ export function useCampaignRolls(campaignId) {
     if (campaignId) shareRoll(campaignId, MOVE_EVENT, character, result)
   }, [campaignId])
 
-  return { rolls, status, shareRoll: share, shareDamage, shareShot, shareMove }
+  const shareCheck = useCallback((character, check) => {
+    if (campaignId) shareRoll(campaignId, CHECK_ROLL_EVENT, character, { check })
+  }, [campaignId])
+
+  return { rolls, status, shareRoll: share, shareDamage, shareShot, shareMove, shareCheck }
 }
 
 // Only the GM's list should call setTargets: it makes this browser the owner
