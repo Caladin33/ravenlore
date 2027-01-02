@@ -1,6 +1,8 @@
+import { useState } from 'react'
+import spells from '../data/spells.json'
 import { useCampaignRolls } from '../utils/campaignRolls'
 import { advantageText, checkText } from '../utils/checkRoll'
-import { manaText } from '../utils/spellRoll'
+import { actionsText as weaveActions, manaText, weaveText } from '../utils/spellRoll'
 import { overdrawText } from '../utils/rangedRoll'
 import { attackCheck, moveText, pushText } from '../utils/specialAttacks'
 import { DamageHand } from './DamageRoller'
@@ -117,6 +119,44 @@ function FeedTime({ roll }) {
   )
 }
 
+const SPELL_VERBS = { weave: 'weaves', cast: 'casts', hang: 'hangs', trigger: 'triggers' }
+
+// "Kara weaves Fireball". Clicking the spell shows what it does.
+function FeedSpell({ roll }) {
+  const [isOpen, setIsOpen] = useState(false)
+  const spell = spells.find(({ id }) => id === roll.spellId)
+  const { weave } = roll
+  return (
+    <div style={{ borderTop: '1px solid var(--border)', padding: '7px 4px 7px 0' }}>
+      <div style={{ display: 'flex', flexWrap: 'wrap', columnGap: 10, alignItems: 'baseline', fontSize: '.75rem', color: 'var(--text3)' }}>
+        <span style={{ color: 'var(--text2)', fontSize: '.85rem', overflowWrap: 'anywhere', minWidth: 0 }}>
+          <span style={{ color: 'var(--text)' }}>{roll.character}</span> {SPELL_VERBS[roll.action]}{' '}
+          <button type="button" aria-expanded={isOpen} onClick={() => setIsOpen(!isOpen)} style={{
+            background: 'none', border: 'none', borderBottom: '1px dotted currentColor', padding: 0, color: 'var(--gold2)', cursor: 'pointer', font: 'inherit', textAlign: 'left',
+          }}>{spell.name}</button>
+        </span>
+        <span>level {spell.level}</span>
+        {weave && <span>{weaveActions(weave)}</span>}
+        <FeedTime roll={roll} />
+      </div>
+      {weave && (
+        <div style={{ display: 'flex', gap: 10, justifyContent: 'space-between', alignItems: 'baseline' }}>
+          <span style={{ minWidth: 0, overflowWrap: 'anywhere', color: 'var(--text3)', fontSize: '.78rem' }}>
+            {weave.colors.map(color => weaveText(color, weave.bonus)).join(' · ')}
+          </span>
+          <span style={{ flexShrink: 0, color: weave.isSuccess ? '#6abf6a' : '#c94a4a', fontWeight: 600 }}>{weave.isSuccess ? 'Succeeds' : 'Fails'}</span>
+        </div>
+      )}
+      {isOpen && (
+        <div style={{ margin: '6px 0 2px', padding: '8px 10px', background: 'var(--bg2)', borderRadius: 4, fontSize: '.82rem', lineHeight: 1.5, color: 'var(--text2)' }}>
+          <div style={{ color: 'var(--text3)', fontSize: '.75rem', marginBottom: 4 }}>{spell.school} · Range {spell.range || '-'} · Duration {spell.duration || '-'} · Area {spell.area || '-'}</div>
+          {spell.description}
+        </div>
+      )}
+    </div>
+  )
+}
+
 // "Kara equips Sword and Small Shield"
 function FeedReport({ report }) {
   return (
@@ -146,7 +186,7 @@ export default function RollFeed({ campaignId, title = 'Campaign Rolls' }) {
         ? <div style={{ color: 'var(--text3)' }}>No rolls yet.</div>
         : (
           <div style={{ maxHeight: 260, overflowY: 'auto' }}>
-            {rolls.map(roll => (roll.kind === 'equip' ? <FeedReport key={roll.id} report={roll} /> : (
+            {rolls.map(roll => (roll.kind === 'equip' ? <FeedReport key={roll.id} report={roll} /> : roll.kind === 'spell' ? <FeedSpell key={roll.id} roll={roll} /> : (
               <div key={roll.id} style={{ borderTop: '1px solid var(--border)', padding: '7px 4px 7px 0' }}>
                 <div style={{ display: 'flex', flexWrap: 'wrap', columnGap: 10, alignItems: 'baseline', fontSize: '.75rem', color: 'var(--text3)' }}>
                   <span style={{ color: 'var(--text)', fontSize: '.88rem', overflowWrap: 'anywhere' }}>{roll.character}</span>

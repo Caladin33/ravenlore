@@ -3,6 +3,7 @@
 // GM's browser, which sends them to players when they change or a player asks.
 import { useCallback, useEffect, useSyncExternalStore } from 'react'
 import armorTables from '../data/armor.json'
+import spells from '../data/spells.json'
 import { supabase } from '../supabase'
 import { cleanCheckRoll } from './checkRoll'
 import { cleanDefendAnswer, cleanDefendAsk, cleanHit } from './characterTarget'
@@ -12,7 +13,7 @@ import { cleanEquipReport, describeChanges } from './equipment'
 import { cleanNpcAnswer, cleanNpcAsk, loadNpcLimits, rollNpcDefense } from './gmAdjust'
 import { cleanPenaltyAnswer, cleanPenaltyAsk, cleanShot } from './rangedRoll'
 import { cleanCheckAnswer, cleanCheckAsk, cleanMove } from './specialAttacks'
-import { cleanManaRoll } from './spellRoll'
+import { cleanManaRoll, cleanSpellRoll } from './spellRoll'
 import { cleanTargetList, loadTargetList, newId, saveTargetList, targetsKey } from './targets'
 
 const ROLL_EVENT = 'combat-roll'
@@ -48,6 +49,8 @@ const MOVE_EVENT = 'movement-attack'
 const CHECK_ROLL_EVENT = 'check-roll'
 // A spellcaster generates mana
 const MANA_EVENT = 'mana-roll'
+// A spell is woven, cast, hung or triggered
+const SPELL_EVENT = 'spell'
 // A character changes weapons, stance, form, shield, armor or Ferocity
 const EQUIP_EVENT = 'equip'
 const MAX_ROLLS = 50
@@ -69,7 +72,7 @@ const EMPTY = { rolls: [], status: 'none', targetList: NO_TARGETS, targetsSaved:
 
 // Anyone on the channel can send anything, so every roll is checked and rebuilt.
 // Each kind has its own event and check, and all share one feed.
-const CHECKS = { [ROLL_EVENT]: cleanCombatRoll, [DAMAGE_EVENT]: cleanDamageRoll, [SHOT_EVENT]: cleanShot, [EQUIP_EVENT]: cleanEquipReport, [MOVE_EVENT]: cleanMove, [CHECK_ROLL_EVENT]: cleanCheckRoll, [MANA_EVENT]: cleanManaRoll }
+const CHECKS = { [ROLL_EVENT]: cleanCombatRoll, [DAMAGE_EVENT]: cleanDamageRoll, [SHOT_EVENT]: cleanShot, [EQUIP_EVENT]: cleanEquipReport, [MOVE_EVENT]: cleanMove, [CHECK_ROLL_EVENT]: cleanCheckRoll, [MANA_EVENT]: cleanManaRoll, [SPELL_EVENT]: (roll) => cleanSpellRoll(roll, spells) }
 
 // What a player can ask the GM
 const QUESTIONS = {
@@ -435,6 +438,7 @@ function openChannel(store) {
     .on('broadcast', { event: MOVE_EVENT }, ({ payload }) => receiveRoll(store, MOVE_EVENT, payload))
     .on('broadcast', { event: CHECK_ROLL_EVENT }, ({ payload }) => receiveRoll(store, CHECK_ROLL_EVENT, payload))
     .on('broadcast', { event: MANA_EVENT }, ({ payload }) => receiveRoll(store, MANA_EVENT, payload))
+    .on('broadcast', { event: SPELL_EVENT }, ({ payload }) => receiveRoll(store, SPELL_EVENT, payload))
   for (const [kind, { askEvent, answerEvent, cancelEvent }] of Object.entries(QUESTIONS)) {
     channel
       .on('broadcast', { event: askEvent }, ({ payload }) => receiveQuestion(store, kind, payload))
@@ -566,7 +570,12 @@ export function useCampaignRolls(campaignId) {
     if (campaignId) shareRoll(campaignId, MANA_EVENT, character, { mana })
   }, [campaignId])
 
-  return { rolls, status, shareRoll: share, shareDamage, shareShot, shareMove, shareCheck, shareMana }
+  // action: 'weave' (with the roll), 'cast', 'hang' or 'trigger'
+  const shareSpell = useCallback((character, action, spellId, weave) => {
+    if (campaignId) shareRoll(campaignId, SPELL_EVENT, character, { action, spellId, weave })
+  }, [campaignId])
+
+  return { rolls, status, shareRoll: share, shareDamage, shareShot, shareMove, shareCheck, shareMana, shareSpell }
 }
 
 // Only the GM's list should call setTargets: it makes this browser the owner

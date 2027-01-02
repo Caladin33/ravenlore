@@ -17,37 +17,30 @@ function rollsText({ dice, bonuses }) {
 }
 
 // The character's current mana, and the roll that refills it
-// onUpdateCharacter: may resolve to false if the character wasn't saved
-export default function ManaPanel({ character, stats, onUpdateCharacter }) {
+// onSave: saves changes to the character, such as { currentMana: 5 }
+export default function ManaPanel({ character, stats, onSave }) {
   const { status, shareMana } = useCampaignRolls(character.campaignId)
   const [draft, setDraft] = useState(null) // what's being typed, or null
   const [result, setResult] = useState(null)
-  const [isUnsaved, setIsUnsaved] = useState(false)
 
   const mana = stats?.manaRoll
   const canRoll = Boolean(mana) && mana.dice.length > 0
   if (!canRoll && character.currentMana === undefined) return null
   const current = readMana(character.currentMana) ?? 0
 
-  const save = async (amount) => {
-    let isSaved = false
-    try { isSaved = await onUpdateCharacter({ ...character, currentMana: amount }) !== false }
-    catch (error) { console.error('Error saving mana:', error) }
-    setIsUnsaved(!isSaved)
-  }
   const generate = () => {
     const rolled = rollMana(mana)
     setDraft(null)
     setResult(rolled)
     shareMana(character.name, rolled)
-    save(Math.min(rolled.total, MAX_MANA))
+    onSave({ currentMana: Math.min(rolled.total, MAX_MANA) })
   }
   const finishTyping = () => {
     const amount = draft === null ? null : readMana(draft)
     setDraft(null)
     if (amount === null || amount === current) return
     setResult(null)
-    save(amount)
+    onSave({ currentMana: amount })
   }
 
   return (
@@ -75,14 +68,6 @@ export default function ManaPanel({ character, stats, onUpdateCharacter }) {
           <div style={{ ...note, marginTop: 10 }}>
             <strong style={{ color: '#e8c96a' }}>Generated {result.total} mana.</strong> {manaText(result)}
             {status !== 'live' && <span> ({status === 'none' ? 'No campaign chosen, so only you can see this.' : "Not connected, so your group can't see this."})</span>}
-          </div>
-        )}
-        {isUnsaved && (
-          <div style={{ ...note, marginTop: 8, color: '#c94a4a' }}>
-            Your mana wasn't saved. Check your connection, then{' '}
-            <button type="button" onClick={() => save(current)} style={{
-              background: 'none', border: '1px solid #c94a4a', color: '#c94a4a', borderRadius: 4, padding: '3px 10px', cursor: 'pointer', fontFamily: 'Georgia, serif', fontSize: '.85rem',
-            }}>Save again</button>
           </div>
         )}
       </div>

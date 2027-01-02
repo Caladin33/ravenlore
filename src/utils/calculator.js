@@ -739,6 +739,8 @@ const platePerLoc = {}
     parryRank,
     arcanePower: AP,
     arcaneMentality: skillKnown(char, 'Arcane Mentality') ? 1 : 0,
+    carefulCasting: skillKnown(char, 'Careful Casting'),
+    reweaving: skillKnown(char, 'Re-Weaving'),
     spellHooks,
     maxSpellsKnown,
     manaMean,
