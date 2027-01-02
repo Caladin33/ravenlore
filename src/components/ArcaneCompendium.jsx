@@ -1,7 +1,11 @@
-import { useState, useMemo, useEffect } from 'react'
+import { useState, useMemo, useEffect, useRef } from 'react'
 import spells from '../data/spells.json'
 import magicData from '../data/magic.json'
 import ConfirmModal from './ConfirmModal'
+import ManaPanel from './ManaPanel'
+import WeaveRoller from './WeaveRoller'
+import { useCampaignRolls } from '../utils/campaignRolls'
+import { isWordOfPower, readMana } from '../utils/spellRoll'
 import druidFormsData from '../data/druidForms.json'
 
 const COLORS = {
@@ -35,9 +39,6 @@ const CATEGORY_LABELS = {
 
 function getSchoolColors(schoolName) {
   return SCHOOL_COLORS[schoolName] || []
-}
-function isWordOfPower(spell) {
-  return spell.description?.includes('Word of Power')
 }
 function isUnlocked(spell, ranks) {
   if (spell.is_ars_mortis && ranks.elemental > 0) return false
@@ -158,9 +159,12 @@ function WPBadge() {
 }
 
 // ── SPELL HOOKS ───────────────────────────────────────────────────────────────
-function SpellHooksSection({ hookCount, hooks, knownSpells, onChange }) {
+// onTrigger: casts the spell on a hook, and empties it
+function SpellHooksSection({ hookCount, hooks, knownSpells, mana, triggered, onChange, onTrigger }) {
   if (!hookCount || hookCount === 0) return null
   const hangable = knownSpells.filter(s => !isWordOfPower(s))
+  // Some spells share a name, so one that the character knows comes first
+  const hungSpell = (name) => knownSpells.find(s => s.name === name) ?? spells.find(s => s.name === name)
   const setHook = (i, val) => { const next = [...hooks]; next[i] = val; onChange(next) }
   return (
     <div style={{ background: '#13100a', border: '1px solid #3a2e1e', borderRadius: 8, padding: '12px 16px' }}>
@@ -181,9 +185,20 @@ function SpellHooksSection({ hookCount, hooks, knownSpells, onChange }) {
               <option value="">— Empty —</option>
               {hangable.map(s => <option key={s.id} value={s.name}>{s.name}</option>)}
             </select>
+            {hooks[i] && hungSpell(hooks[i]) && (() => {
+              const spell = hungSpell(hooks[i])
+              const canPay = mana >= spell.level
+              return (
+                <button type="button" disabled={!canPay} onClick={() => onTrigger(i, spell)} style={{
+                  background: canPay ? 'rgba(201,168,76,.12)' : 'none', border: `1px solid ${canPay ? '#c9a84c' : '#3a2e1e'}`, color: canPay ? '#e8c96a' : '#7a6a50',
+                  borderRadius: 4, padding: '5px 8px', fontFamily: 'Georgia, serif', fontSize: '.82rem', cursor: canPay ? 'pointer' : 'not-allowed',
+                }}>{canPay ? `Trigger (${spell.level} mana)` : `Needs ${spell.level} mana`}</button>
+              )
+            })()}
           </div>
         ))}
       </div>
+      <div role="status" style={{ fontSize: '.85rem', color: '#a8987a', fontFamily: 'Georgia, serif', marginTop: triggered ? 10 : 0 }}>{triggered}</div>
     </div>
   )
 }
@@ -240,7 +255,30 @@ export default function ArcaneCompendium({ character, onUpdateCharacter, stats }
 
   const hookCount = stats?.spellHooks ?? 0
   const hooks = character?.spellHooks || []
-  const setHooks = (val) => onUpdateCharacter({ ...character, spellHooks: val })
+
+  // Mana and hooks save together. changes: such as { currentMana: 5 }
+  const { shareSpell } = useCampaignRolls(character?.campaignId)
+  const [isUnsaved, setIsUnsaved] = useState(false)
+  const save = async (changes) => {
+    let isSaved = false
+    try { isSaved = await onUpdateCharacter({ ...character, ...changes }) !== false }
+    catch (error) { console.error('Error saving mana or hooks:', error) }
+    setIsUnsaved(!isSaved)
+  }
+
+  const mana = readMana(character?.currentMana) ?? 0
+  const [triggered, setTriggered] = useState('')
+  const setHooks = (val) => { setTriggered(''); save({ spellHooks: val }) }
+  const triggerHook = (index, spell) => {
+    save({ currentMana: mana - spell.level, spellHooks: hooks.map((hook, i) => (i === index ? '' : hook)) })
+    shareSpell(character.name, 'trigger', spell.id)
+    setTriggered(`Triggered ${spell.name} for ${spell.level} mana.`)
+  }
+
+  const [weaveId, setWeaveId] = useState(null)
+  const weaveArea = useRef(null)
+  const weaveSpell = knownSpells.find(s => s.id === weaveId) ?? null
+  const canWeave = Boolean(stats?.manaRoll) && (stats.manaRoll.dice.length > 0 || knownSpells.length > 0)
 
   const [filterSchool, setFilterSchool] = useState(null)
   const [confirmModal, setConfirmModal] = useState(null)
@@ -344,8 +382,24 @@ export default function ArcaneCompendium({ character, onUpdateCharacter, stats }
         </div>
       )}
 
+      <ManaPanel character={character} stats={stats} onSave={save} />
+      {isUnsaved && (
+        <div role="alert" style={{ fontSize: '.9rem', color: '#c94a4a', fontFamily: 'Georgia, serif' }}>
+          Your last change to mana or hooks wasn't saved. Check your connection, then{' '}
+          <button type="button" onClick={() => save({})} style={{
+            background: 'none', border: '1px solid #c94a4a', color: '#c94a4a', borderRadius: 4, padding: '3px 10px', cursor: 'pointer', fontFamily: 'Georgia, serif', fontSize: '.85rem',
+          }}>Save again</button>
+        </div>
+      )}
+      <div ref={weaveArea} style={{ scrollMarginTop: 12 }}>
+        {canWeave && (
+          <WeaveRoller key={weaveId} character={character} stats={stats} knownSpells={knownSpells} spell={weaveSpell} onChoose={setWeaveId}
+            colorsOf={s => getSchoolColors(s.school)} hooks={hooks} hookCount={hookCount} onSave={save} />
+        )}
+      </div>
+
       {/* Spell Hooks */}
-      <SpellHooksSection hookCount={hookCount} hooks={hooks} knownSpells={knownSpells} onChange={setHooks} />
+      <SpellHooksSection hookCount={hookCount} hooks={hooks} knownSpells={knownSpells} mana={mana} triggered={triggered} onChange={setHooks} onTrigger={triggerHook} />
 
       {/* Search + filters */}
       <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
@@ -483,6 +537,12 @@ export default function ArcaneCompendium({ character, onUpdateCharacter, stats }
               </div>
             </div>
 
+            {canWeave && knownIds.has(selected.id) && (
+              <button type="button" onClick={() => { setWeaveId(selected.id); weaveArea.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }) }} style={{
+                width: '100%', padding: '9px 0', marginBottom: 8, background: 'rgba(201,168,76,.12)', border: '1px solid #c9a84c', color: '#e8c96a',
+                borderRadius: 5, fontSize: '.9rem', letterSpacing: '.04em', cursor: 'pointer', fontFamily: 'Georgia, serif',
+              }}>{isWordOfPower(selected) ? 'Cast' : 'Weave'}</button>
+            )}
             <button
               disabled={!isUnlocked(selected, ranks) && !knownIds.has(selected.id)}
               onClick={() => toggleKnown(selected)}
