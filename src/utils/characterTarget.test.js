@@ -2,9 +2,9 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import {
-  DEFAULT_DEFENSE, applyHit, changesSheet, characterTarget, cleanDefendAnswer, cleanDefendAsk, cleanHit, hitSummary, resolveDefense,
+  DEFAULT_DEFENSE, applyHit, changesSheet, characterTarget, cleanDefendAnswer, cleanDefendAsk, cleanHit, defenseText, hitSummary, resolveDefense,
 } from './characterTarget.js'
-import { SHIELD_SLOT, rollCombat } from './combatRoll.js'
+import { SHIELD_SLOT, UNARMED_SLOT, rollCombat } from './combatRoll.js'
 import { LOCATIONS, chooseLocation, resolveDamage, rollDamage } from './damageRoll.js'
 
 const armorTables = JSON.parse(readFileSync(new URL('../data/armor.json', import.meta.url), 'utf8'))
@@ -12,11 +12,14 @@ const armorTables = JSON.parse(readFileSync(new URL('../data/armor.json', import
 const sword = { name: 'Long Sword', slotLabel: 'Sword', weaponClass: 'Medium', combatDie: 'd10', expertise: 8, precision: 4, critNumber: 20 }
 const dagger = { ...sword, name: 'Dagger', precision: 7 }
 const flail = { ...sword, name: 'Flail', weaponClass: 'Awkward' }
-const greatSword = { ...sword, name: 'Great Sword', combatDie: 'd8' }
+const greatSword = { ...sword, name: 'Great Sword', combatDie: 'd8', twoHanded: true }
+const unarmedSlot = { ...sword, name: 'Unarmed', slotLabel: 'Unarmed', weaponClass: 'Quick', precision: 3 }
+const bow = { name: 'Long Bow', slotLabel: 'Longbow', combatDie: 'd10', twoHanded: true }
+const hatchet = { name: 'Throw Hatchet', slotLabel: 'Hatchet', combatDie: 'd8' }
 const shieldSlot = { name: 'Small Shield', slotLabel: 'Shield', combatDie: 'd3', expertise: 6, precision: 0, critNumber: 0 }
 
 const statsWith = (changes) => ({
-  meleeSlots: [sword, dagger, flail, greatSword], shieldSlot, parryRank: 0,
+  meleeSlots: [sword, dagger, flail, greatSword], rangedSlots: [bow, hatchet], shieldSlot, unarmedSlot, parryRank: 0,
   evasion: 15, evasionNoShield: 7, rearEvasion: 3, bonusAR: 1, naturalArmor: 2, shieldAR: 6,
   deflectionAR: { torso: 0, rArm: 0, lArm: 0, rLeg: 0, lLeg: 0, head: 0 },
   ...changes,
@@ -28,13 +31,63 @@ const targetOf = (character, defense, stats = statsWith()) =>
 const sameAR = (value) => ({ torso: value, rLeg: value, lLeg: value, rArm: value, lArm: value, head: value })
 
 // ── CHOICES ───────────────────────────────────────────────────────────────────
-test('starts with the first weapon, plus a shield if one is equipped', () => {
+test('someone who never equipped gets their first weapon, plus a shield if they have one', () => {
   const picks = ({ mainIndex, offIndex }) => [mainIndex, offIndex]
   assert.deepEqual(picks(setupOf(shielded)), [0, SHIELD_SLOT])
   assert.deepEqual(picks(setupOf({ name: 'Bo' })), [0, null])
   assert.deepEqual(picks(setupOf(shielded, { main: 3 })), [3, null], 'a Great Sword needs both hands')
   assert.deepEqual(picks(setupOf(shielded, { off: null })), [0, null])
   assert.deepEqual(picks(setupOf(shielded, { main: 1, off: 0 })), [1, 0])
+  const noWeapons = statsWith({ meleeSlots: [] })
+  assert.deepEqual(picks(setupOf({ name: 'Bo' }, {}, noWeapons)), [UNARMED_SLOT, null])
+  assert.deepEqual(picks(setupOf(shielded, {}, noWeapons)), [UNARMED_SLOT, SHIELD_SLOT])
+  assert.equal(setupOf(shielded).isSet, false)
+  assert.equal(setupOf(shielded, { main: 1, off: null, stance: 'none' }).isSet, true, 'the player chose it')
+})
+
+// Someone who has pressed Equip
+const weapons = { melee: [sword, dagger, flail, greatSword], ranged: [bow, hatchet] }
+const keys = { sword: 'melee-0', dagger: 'melee-1', claymore: 'melee-3', shield: 'shield', bow: 'ranged-0', hatchet: 'ranged-1' }
+const names = { sword: 'Long Sword', dagger: 'Dagger', claymore: 'Great Sword', shield: 'Shield', bow: 'Long Bow', hatchet: 'Throw Hatchet' }
+const holding = (main, off, more) => {
+  const hand = (item) => item && { slot: keys[item], name: names[item] }
+  return { ...shielded, weapons, arcaneSkills: { 'Wind Stance': { rank: 4 }, 'Flame Stance': { rank: 1 } }, equipped: { main: hand(main), off: hand(off), stance: 'none' }, ...more }
+}
+
+test('defends with what is equipped, and Unarmed without a melee weapon', () => {
+  const cases = [
+    ['sword', 'shield', 0, SHIELD_SLOT], ['sword', null, 0, null], ['dagger', 'sword', 1, 0], ['claymore', 'claymore', 3, 3],
+    [null, 'dagger', 1, null], ['hatchet', 'dagger', 1, null], ['sword', 'hatchet', 0, null], [null, null, UNARMED_SLOT, null],
+    [null, 'shield', UNARMED_SLOT, SHIELD_SLOT], ['hatchet', 'shield', UNARMED_SLOT, SHIELD_SLOT], ['bow', 'bow', UNARMED_SLOT, null],
+  ]
+  for (const [main, off, mainIndex, offIndex] of cases) {
+    const setup = setupOf(holding(main, off))
+    assert.deepEqual([setup.isSet, setup.mainIndex, setup.offIndex], [true, mainIndex, offIndex], `${main} + ${off}`)
+  }
+  const shieldHP = (main, off) => targetOf(holding(main, off)).shieldHP
+  assert.deepEqual([shieldHP('sword', 'shield'), shieldHP('claymore', 'claymore'), shieldHP('bow', 'bow')], [35, 0, 0])
+})
+
+test('an answer fixes the weapons and stance, whatever the sheet says later', () => {
+  const later = holding('bow', 'bow')
+  const setup = setupOf(later, { main: 0, off: SHIELD_SLOT, stance: 'wind' })
+  assert.deepEqual([setup.mainIndex, setup.offIndex, setup.stance, setup.windRank], [0, SHIELD_SLOT, 'wind', 4])
+  const none = setupOf({ ...later, equipped: { ...later.equipped, stance: 'wind' } }, { stance: 'none' })
+  assert.deepEqual([none.stance, none.windRank], ['none', 0])
+})
+
+test('the saved stance counts, if it is still known', () => {
+  const withStance = (stance) => { const c = holding('sword', null); const s = setupOf({ ...c, equipped: { ...c.equipped, stance } }); return [s.stance, s.waveRank, s.windRank] }
+  assert.deepEqual(withStance('wind'), ['wind', 0, 4])
+  assert.deepEqual(withStance('flame'), ['flame', 0, 0])
+  assert.deepEqual(withStance('wave'), ['none', 0, 0])
+})
+
+test('describes a defense', () => {
+  const text = (main, off, stats) => defenseText(setupOf(holding(main, off), {}, statsWith(stats)))
+  assert.equal(text('sword', 'shield'), 'Sword and Shield')
+  assert.equal(text('claymore', 'claymore', { activeForm: 'Bear' }), 'Sword in both hands · Bear form')
+  assert.equal(defenseText(setupOf(holding('bow', 'bow'), { stance: 'wind' })), 'Unarmed · Wind Stance')
 })
 
 test('falls back when a chosen weapon is gone', () => {
@@ -134,7 +187,7 @@ test('checks the player\'s answer', () => {
   const setup = setupOf(shielded)
   const answer = {
     id: 'a', declined: false, roll: rollCombat(setup),
-    defense: { main: 0, off: SHIELD_SLOT, actions: 3, stance: 'none', ferocity: false, ferocityLevel: '1' },
+    defense: { main: 0, off: SHIELD_SLOT, actions: 3, stance: 'none', ferocity: false, ferocityLevel: '1', tactic: null },
   }
   const clean = cleanDefendAnswer(answer)
   assert.deepEqual([clean.id, clean.declined, clean.defense], ['a', false, answer.defense])
@@ -147,7 +200,7 @@ test('checks the player\'s answer', () => {
   const withDefense = (change) => ({ ...answer, defense: { ...answer.defense, ...change } })
   const bad = [
     null, {}, { ...answer, id: '' }, { ...answer, roll: null }, { ...answer, roll: { ...answer.roll, hands: [] } }, { ...answer, defense: null },
-    withDefense({ main: 5 }), withDefense({ main: null }), withDefense({ off: '1' }), withDefense({ actions: 7 }),
+    withDefense({ main: 6 }), withDefense({ main: null }), withDefense({ off: '1' }), withDefense({ actions: 7 }),
     withDefense({ stance: 'toString' }), withDefense({ stance: undefined }), withDefense({ ferocity: 'yes' }), withDefense({ ferocityLevel: 4 }),
   ]
   bad.forEach((item, i) => assert.equal(cleanDefendAnswer(item), null, `case ${i}`))
@@ -216,4 +269,29 @@ test('checks a hit sent to a player', () => {
   const hit = { id: 'h', character: 'Goblin', target: 'Bo', mov: 0, rear: false, hands: results, characterId: 'b' }
   assert.equal(cleanHit(hit).characterId, 'b')
   for (const bad of [null, {}, { ...hit, characterId: 4 }, { ...hit, hands: [] }, { ...hit, hands: [{ ...results[0], hpLost: 900 }] }]) assert.equal(cleanHit(bad), null)
+})
+
+// ── FEND OFF AND DESPERATE EVASION ────────────────────────────────────────────
+test('Fend Off adds 8 Evasion from the front, and only when it can be used', () => {
+  const knows = { ...shielded, selfImprovementSkills: { 'Fend Off': { rank: 1 }, 'Desperate Evasion': { rank: 1 } } }
+  const fend = { main: 0, off: SHIELD_SLOT, tactic: 'Fend Off' }
+  assert.deepEqual(setupOf(knows).tactics.map(t => t.name), ['Fend Off', 'Desperate Evasion'])
+  assert.equal(setupOf(knows).tactic, null, 'never by default')
+  assert.deepEqual([targetOf(knows, fend).evasion, targetOf(knows, fend).rearEvasion], [23, 3])
+  const aimed = (rear) => rollDamage({ slots: [{ ...sword, damageDie: '1d8' }], mainIndex: 0, target: targetOf(knows, fend), rear, roll: () => 1 }).results[0]
+  assert.deepEqual([aimed(false).evasion, aimed(true).evasion], [20, 3], '20 at most')
+
+  assert.equal(setupOf(knows, { main: 0, off: null, tactic: 'Fend Off' }).tactic, null, 'no shield in hand')
+  assert.equal(setupOf(shielded, fend).tactic, null, 'not learned')
+  assert.equal(targetOf(shielded, fend).evasion, 15)
+  assert.equal(targetOf(knows, { ...fend, tactic: 'Desperate Evasion' }).evasion, 15)
+  const evade = { ferocity: true, ferocityLevel: '', tactic: 'Desperate Evasion' }
+  assert.equal(setupOf(knows, evade).levelMissing, false, 'no roll, so no level needed')
+
+  const setup = setupOf(knows, fend)
+  const roll = rollCombat(setup)
+  assert.equal(roll.tactic, 'Fend Off')
+  const answer = { id: 'a', roll, defense: { ...DEFAULT_DEFENSE, main: 0, off: SHIELD_SLOT, stance: 'none', tactic: 'Desperate Evasion' } }
+  assert.equal(cleanDefendAnswer(answer).defense.tactic, 'Fend Off', 'the roll decides')
+  assert.deepEqual(cleanDefendAnswer({ ...answer, roll: rollCombat(setupOf(knows, evade)) }).roll.hands, [])
 })

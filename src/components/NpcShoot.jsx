@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import armorTables from '../data/armor.json'
 import { calculate } from '../utils/calculator'
 import { useCampaignRolls, useSentHits } from '../utils/campaignRolls'
@@ -46,10 +46,10 @@ function NumberField({ name, text, isBad, onChange }) {
 }
 
 // How a character defends against a shot, or null if their sheet can't be worked out
-function readSheet(character, defense) {
+function readSheet(character) {
   try {
     const stats = calculate(character)
-    const setup = resolveDefense(character, stats, defense)
+    const setup = resolveDefense(character, stats, DEFAULT_DEFENSE)
     return { setup, target: characterTarget({ character, stats, setup, armorTables }) }
   } catch (error) {
     console.error('Could not read this character:', error)
@@ -65,7 +65,6 @@ export default function NpcShoot({ npc, limit, campaignId, targets, characters, 
   const { shareShot } = useCampaignRolls(campaignId)
   const { sendHit } = useSentHits(campaignId)
   const [opponentId, setOpponentId] = useState('')
-  const [defense, setDefense] = useState(DEFAULT_DEFENSE)
   const [actions, setActions] = useState(Math.max(SHOT_ACTIONS.min, npc.attack.actions))
   const [rear, setRear] = useState(false)
   const [penaltyText, setPenaltyText] = useState('0')
@@ -81,9 +80,13 @@ export default function NpcShoot({ npc, limit, campaignId, targets, characters, 
   const others = targets.filter(t => t.id !== npc.id)
   const enemyNpc = others.find(t => t.id === opponentId) ?? null
   const character = characters.find(c => c._rowId === opponentId) ?? null
-  const sheet = character && readSheet(character, defense)
+  const sheet = character && readSheet(character)
   const target = enemyNpc ?? sheet?.target ?? null
   const windPenalty = target ? windPenaltyFor(target) : 0
+
+  // Players change what they have equipped during a fight, so show the newest
+  const isCharacter = character !== null
+  useEffect(() => { if (isCharacter) loadCharacters().catch(() => {}) }, [isCharacter, opponentId, loadCharacters])
 
   const penalty = readNumber(penaltyText, PENALTY_RANGE)
   const extraDamage = readNumber(extraText, EXTRA_RANGE)
@@ -97,7 +100,6 @@ export default function NpcShoot({ npc, limit, campaignId, targets, characters, 
 
   const chooseOpponent = (id) => {
     setOpponentId(id)
-    setDefense(DEFAULT_DEFENSE)
     setProblem('')
   }
   const chooseCheckFirst = (isOn) => {
@@ -130,7 +132,7 @@ export default function NpcShoot({ npc, limit, campaignId, targets, characters, 
       setIsLoading(true)
       const fresh = (await loadCharacters().catch(() => [])).find(c => c._rowId === opponentId)
       setIsLoading(false)
-      against = fresh ? readSheet(fresh, defense)?.target : null
+      against = fresh ? readSheet(fresh)?.target : null
       if (!against) {
         setProblem(`Couldn't load ${character.name}'s sheet, so nothing was rolled. Check your connection and try again.`)
         return
@@ -203,7 +205,7 @@ export default function NpcShoot({ npc, limit, campaignId, targets, characters, 
         {sheet && (
           <div style={{ marginBottom: 12 }}>
             <div style={{ margin: '10px 0 8px', color: 'var(--text2)', overflowWrap: 'anywhere' }}>How {character.name} defends</div>
-            <DefenseForm defense={defense} setup={sheet.setup} onChange={setDefense} isShot />
+            <DefenseForm setup={sheet.setup} isShot />
           </div>
         )}
       </fieldset>

@@ -122,13 +122,15 @@ function EditablePoints({ value, onCommit, isActive }) {
   )
 }
 
+// score: what the character has now, with items and druid form
+// trainedScore: without those. It decides how many points can be bought.
 // ── SKILL ROW ─────────────────────────────────────────────────────────────────
-export function GeneralSkillCard({ skill, score, pointsInvested, onAdd, onRemove, getSkillScore, onUpdate, lockedPoints, gmMode, stats, character, tourId }) {
+export function GeneralSkillCard({ skill, score, trainedScore, pointsInvested, onAdd, onRemove, getSkillScore, onUpdate, lockedPoints, gmMode, stats, character, tourId, isFavorite, canFavorite, onFavorite }) {
   const [expanded, setExpanded] = useState(false)
 
   const prereq = parsePrereq(skill.prereq)
   const costMult = parseInt(skill.costMultiplier) || 1
-  const capResult = checkCap(prereq, score, getSkillScore)
+  const capResult = checkCap(prereq, trainedScore, getSkillScore)
   const minResult = prereq.type === 'min' ? checkMin(prereq, getSkillScore) : { met: true }
   const isActive = pointsInvested > 0
   const isBlocked = prereq.type === 'min' && !minResult.met
@@ -146,14 +148,14 @@ export function GeneralSkillCard({ skill, score, pointsInvested, onAdd, onRemove
   }
 
   const maxValue = parseMaximum(skill.maximum, effectiveAttrs, isOgier)
-  const atMax = maxValue !== null && score >= maxValue
+  const atMax = maxValue !== null && trainedScore >= maxValue
 
   const handleCommit = (newPoints) => {
     if (!gmMode && newPoints < locked) return { error: `Cannot go below ${locked} (locked from last save)` }
     if (!minResult.met && newPoints > 0) return { error: `Requires ${prereq.skill} ${prereq.score}+` }
     if (!gmMode && capResult.capped && newPoints > pointsInvested) return { error: `Capped at ${capResult.capValue} by ${capResult.capBy}` }
     // Calculate what the new score would be
-    const currentScore = score
+    const currentScore = trainedScore
     const pointDelta = newPoints - pointsInvested
     const newScore = currentScore + pointDelta * costMult
     if (!gmMode && maxValue !== null && newScore > maxValue) {
@@ -206,6 +208,13 @@ export function GeneralSkillCard({ skill, score, pointsInvested, onAdd, onRemove
           {atMax && (
             <div style={{ fontSize: '.6rem', color: '#c9a84c', fontFamily: 'Georgia, serif', marginTop: 1 }}>⚑ At maximum</div>
           )}
+          <label onClick={e => e.stopPropagation()} style={{
+            display: 'inline-flex', alignItems: 'center', gap: 5, marginTop: 3, padding: '2px 0', fontSize: '.72rem', fontFamily: 'Georgia, serif',
+            color: isFavorite ? '#c9a84c' : 'var(--text3)', cursor: canFavorite ? 'pointer' : 'not-allowed', opacity: canFavorite ? 1 : .5,
+          }}>
+            <input type="checkbox" checked={isFavorite} disabled={!canFavorite} onChange={onFavorite} style={{ margin: 0, accentColor: '#c9a84c' }} />
+            Favorite
+          </label>
         </div>
 
         {/* Score */}
@@ -255,6 +264,11 @@ export function GeneralSkillCard({ skill, score, pointsInvested, onAdd, onRemove
               </div>
             )}
           </div>
+          {score !== trainedScore && (
+            <div style={{ marginBottom: 8, fontSize: '.8rem', color: 'var(--text2)', fontFamily: 'Georgia, serif' }}>
+              {trainedScore} from training and attributes, {score > trainedScore ? '+' : '-'} {Math.abs(score - trainedScore)} from items, marks or druid form. Those don't count towards the maximum.
+            </div>
+          )}
           {skill.description && (
             <div style={{ fontSize: '.83rem', color: 'var(--text2)', lineHeight: 1.65, fontFamily: 'Georgia, serif' }}>{skill.description}</div>
           )}

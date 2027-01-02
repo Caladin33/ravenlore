@@ -2,7 +2,6 @@
 // Pure functions — no UI, no side effects.
 // Takes character data + session state, returns all derived stats.
 import attributeData from '../data/attributes.json'
-import racesData from '../data/races.json'
 import weaponsData from '../data/weapons.json'
 import armorData from '../data/armor.json'
 import druidFormsData from '../data/druidForms.json'
@@ -249,7 +248,7 @@ export function calculate(char, session = {}) {
 
   // ── EFFECTIVE ATTRIBUTES (before druid form) ──
   let STR = strBase + (race.strModifier || 0) + (items.str || 0) + Math.floor(bbRank / 3)
-  let DEX = dexBase + (items.dex || 0) + Math.floor(rtRank / 3) + rtData.attrBonus
+  let DEX = dexBase + (items.dex || 0) + rtData.attrBonus
   let CON = conBase + (race.conModifier || 0) + (items.con || 0) + Math.floor(condRank / 3)
    let AW  = awBase  + (items.aw  || 0) + otData.attrBonus + markWarBonus
   const CHR = chrBase + (race.chrModifier || 0) + (items.chr || 0) + Math.floor(persuRank / 3)
@@ -278,12 +277,14 @@ export function calculate(char, session = {}) {
   const helm = getHelm(helmCode)
   const helmAwPenalty = -(helm?.awPenalty || 0)
  const racialAwBonus = race.awModifier || 0
-  const strCheck = bbRank - Math.floor(bbRank / 3)
-  const dexCheck = rtData.checkMod
-  const conCheck = condRank - Math.floor(condRank / 3)
-  const awCheck  = otData.checkMod + helmAwPenalty + racialAwBonus
-  const chrCheck = persuRank - Math.floor(persuRank / 3)
-  const wpCheck  = hrRank - Math.floor(hrRank / 3)
+  const allChecks = skillRank(char, 'The search for Enlightenment') // +1 on every attribute check per rank
+  const itemCheck = (key) => parseInt(items[key]) || 0 // from the Stuff page
+  const strCheck = bbRank - Math.floor(bbRank / 3) + allChecks + itemCheck('strCheck')
+  const dexCheck = rtData.checkMod + allChecks + itemCheck('dexCheck')
+  const conCheck = condRank - Math.floor(condRank / 3) + allChecks + itemCheck('conCheck')
+  const awCheck  = otData.checkMod + helmAwPenalty + racialAwBonus + allChecks + itemCheck('awCheck')
+  const chrCheck = persuRank - Math.floor(persuRank / 3) + allChecks + itemCheck('chrCheck')
+  const wpCheck  = hrRank - Math.floor(hrRank / 3) + allChecks + itemCheck('wpCheck')
 
   // ── ADVANTAGE / DISADVANTAGE FLAGS ────────
  const adv = race.advantages || []
@@ -586,7 +587,10 @@ const platePerLoc = {}
 
     return {
       name: weapon.name,
+      twoHanded: isTwoHanded,
+      mark: slot.mark?.toLowerCase() || 'none',
       weaponClass: weapon.weaponClass,
+      piercing: isPiercing,
       combatDie,
       damageDie,
       expertise,
@@ -638,6 +642,8 @@ const platePerLoc = {}
 
     return {
       name: weapon.name,
+      twoHanded: weapon.flags?.twoHanded || false,
+      mark: slot.mark?.toLowerCase() || 'none',
       weaponClass,
       combatDie: weapon.combatDie,
       damageDie,
@@ -669,6 +675,9 @@ const platePerLoc = {}
   const shieldSlotData = char.weapons?.shield || {}
   const shieldSlot = calcMeleeSlot({ ...shieldSlotData, name: shieldSlotWeaponName, slotLabel: 'Shield' })
 
+  // Empty hands: the character's own Unarmed slot if they have one, or a plain one
+  const unarmedSlot = calcMeleeSlot((char.weapons?.melee || []).slice(0, 4).find(slot => slot?.name === 'Unarmed') || { name: 'Unarmed' })
+
   // ── GENERAL SKILL SCORES ──────────────────
   const effectiveAttrs = { STR, DEX, CON, AW, CHR, WP }
 
@@ -676,7 +685,7 @@ const platePerLoc = {}
     const formula = (skill.freeBase || '').toUpperCase().replace(/\s+/g, '')
     const pts  = parseInt(char.generalSkills?.[skill.name]?.pointsInvested) || 0
     const mult = parseInt(skill.costMultiplier) || 1
-    const race = racesData[char.race?.charAt(0).toLowerCase() + char.race?.slice(1).replace(/\s+/g, '') || 'human'] || {}
+    const race = getRace(char.race)
     const racialBonus = race.generalSkillBonus || 0
     let freeBase = 0
     if (formula && formula !== 'NONE' && formula !== '') {
@@ -692,6 +701,7 @@ const platePerLoc = {}
 
   // Build Roll20-keyed skill score object
   const generalSkillScores = {}
+  const tradeScores = {} // the same scores by skill name
   generalSkillsData.forEach(skill => {
     const key = 'Skill_' + skill.name
       .replace(/&.*$/, '')
@@ -699,6 +709,7 @@ const platePerLoc = {}
       .replace(/[^a-zA-Z0-9_]/g, '')
       .replace(/_+$/, '')
     generalSkillScores[key] = calcGeneralSkillScore(skill)
+    tradeScores[skill.name] = generalSkillScores[key]
   })
     return {
     attributes: {
@@ -708,6 +719,17 @@ const platePerLoc = {}
       aw:  { effective: AW,  checkMod: awCheck,  advantage: advantageFlags.aw,  disadvantage: false },
       chr: { effective: CHR, checkMod: chrCheck, advantage: advantageFlags.chr, disadvantage: false },
       wp:  { effective: WP,  checkMod: wpCheck,  advantage: advantageFlags.wp,  disadvantage: false },
+    },
+
+    // For checks: 1 is normal, and each source of advantage adds 1 or takes 1 away
+    checkAdvantage: {
+      str: 1 + advantageFlags.str,
+      dex: 1 + advantageFlags.dex + skillKnown(char, 'Mindful Motion'),
+      con: 1 + advantageFlags.con - disadvantageFlags.con,
+      aw: 1 + advantageFlags.aw,
+      chr: 1 + advantageFlags.chr,
+      wp: 1 + advantageFlags.wp, // the Elderlings' disadvantage is only on defensive checks
+      skills: 1 + hasMarkOrSymbol(char, 'Passion'),
     },
 
     hp: { torso: torsoHP, leg: legHP, arm: armHP, head: headHP },
@@ -733,8 +755,10 @@ const platePerLoc = {}
     meleeSlots,
     rangedSlots,
     shieldSlot,
+    unarmedSlot,
 
     generalSkillScores,
+    tradeScores,
 
     skillPoints: {
       totalEarned:     totalPointsEarned,

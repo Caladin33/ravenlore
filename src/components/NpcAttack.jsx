@@ -3,7 +3,7 @@ import armorTables from '../data/armor.json'
 import { calculate } from '../utils/calculator'
 import { useAskToDefend, useCampaignRolls, useSentHits } from '../utils/campaignRolls'
 import { DEFAULT_DEFENSE, changesSheet, characterTarget, hitSummary, resolveDefense } from '../utils/characterTarget'
-import { MAX_ACTIONS, MIN_ACTIONS, marginOfVictory, rollCombat } from '../utils/combatRoll'
+import { DESPERATE_EVASION, MAX_ACTIONS, MIN_ACTIONS, fightOutcome, noRoll, rollCombat } from '../utils/combatRoll'
 import { limitMargin, loadCheckFirst, lowerRoll, lowerTotals, storeCheckFirst } from '../utils/gmAdjust'
 import { TARGET_FIELDS, npcSlots } from '../utils/targets'
 import { HandResult, MovBanner } from './CombatRoller'
@@ -95,7 +95,7 @@ export function HitStatus({ hit, onCheck, onApply, onDismiss, onRemove, onApplie
 
 // The GM's attack panel for one NPC.
 // mode: 'combat' shows both rolls, 'damage' only the damage roll
-// win: a fight this NPC has just won, or null: { opponentId, mov, main, offhand }
+// win: a fight this NPC has just won, or null: { opponentId, mov, main, offhand, tactic }
 // limit: the most this NPC can beat a character by, or null. Never sent to players.
 // loadCharacters: gets this campaign's characters again from the database, updating the list too
 export default function NpcAttack({ npc, mode, win, limit, campaignId, targets, characters, loadCharacters, onClose }) {
@@ -104,7 +104,7 @@ export default function NpcAttack({ npc, mode, win, limit, campaignId, targets, 
   const { isSeen, askToDefend, cancelAsk } = useAskToDefend(campaignId)
   const [opponentId, setOpponentId] = useState(win?.opponentId ?? '')
   const [hit, setHit] = useState(win ? { ...NO_HIT, mov: String(win.mov), main: win.main, offhand: win.offhand } : NO_HIT)
-  const [defense, setDefense] = useState(DEFAULT_DEFENSE)
+  const [defense, setDefense] = useState({ ...DEFAULT_DEFENSE, tactic: win?.tactic ?? null })
   const [changes, setChanges] = useState({}) // one-time defense changes, as typed
   const [actions, setActions] = useState(npc.attack.actions)
   const [isExtra, setIsExtra] = useState(false)
@@ -128,6 +128,10 @@ export default function NpcAttack({ npc, mode, win, limit, campaignId, targets, 
   const sheet = character && readSheet(character, defense)
   const target = enemyNpc ?? sheet?.target ?? null
   const attackSetup = npcSlots(npc)
+
+  // Players change what they have equipped during a fight, so show the newest
+  const isCharacter = character !== null
+  useEffect(() => { if (isCharacter) loadCharacters().catch(() => {}) }, [isCharacter, opponentId, loadCharacters])
 
   const chooseOpponent = (id) => {
     setOpponentId(id)
@@ -159,10 +163,13 @@ export default function NpcAttack({ npc, mode, win, limit, campaignId, targets, 
   const combatProblem = !opponentId || (!enemyNpc && !character) ? 'Choose who to attack.'
     : character && !sheet ? `${character.name}'s sheet can't be read.`
       : canFight && gmDefends && sheet?.setup.levelMissing ? 'Enter a Ferocity spell level of 1 or more.'
-        : canFight && sheet && sheet.setup.mainIndex === null ? `${character.name} has no weapon to defend with. Use Extra attacker instead.` : ''
+        : ''
 
   const asksPlayer = canFight && character !== null && !gmDefends
   const showsForm = sheet && !isAsking && (mode === 'damage' || gmDefends || hasAnswered)
+
+  // Forgets the weapons and stance from the player's last answer
+  const forgetAnswer = () => setDefense(({ actions: spent, ferocity, ferocityLevel }) => ({ ...DEFAULT_DEFENSE, actions: spent, ferocity, ferocityLevel }))
 
   // Returns the player's roll, or null if there isn't one
   const askPlayer = async () => {
@@ -171,10 +178,11 @@ export default function NpcAttack({ npc, mode, win, limit, campaignId, targets, 
     setIsAsking(false)
     if (answer.cancelled) return null
     if (answer.offline || answer.declined) {
+      forgetAnswer()
       setGmDefends(true)
       setNotice(answer.offline
-        ? `${character.name} isn't online. Choose how they defend, then roll.`
-        : `${character.name}'s player asked you to roll. Choose how they defend, then roll.`)
+        ? `${character.name} isn't online. Check how they defend, then roll.`
+        : `${character.name}'s player asked you to roll. Check how they defend, then roll.`)
       return null
     }
     setDefense(answer.defense) // the damage roll needs their shield and stance too
@@ -183,13 +191,15 @@ export default function NpcAttack({ npc, mode, win, limit, campaignId, targets, 
   }
   const defendForThem = () => {
     cancelAsk()
+    forgetAnswer()
     setGmDefends(true)
     setNotice('')
   }
 
   const showFight = (fight) => {
-    const mov = fight.defender ? marginOfVictory(fight, fight.defender) : null
-    const opposed = { ...fight, mov }
+    const outcome = fight.defender ? fightOutcome(fight, fight.defender) : { mov: null, winner: null, isHalved: false }
+    const { mov } = outcome
+    const opposed = { ...fight, ...outcome }
     setResult(opposed)
     // Fill in the damage roll. After a loss there is nothing to carry over.
     if (mov < 0) setHit({ ...NO_HIT, lostBy: -mov })
@@ -227,13 +237,9 @@ export default function NpcAttack({ npc, mode, win, limit, campaignId, targets, 
       } else if (canFight && character) {
         const read = await loadSheet()
         if (!read) return
-        if (read.setup.mainIndex === null) {
-          setProblem(`${character.name} has no weapon to defend with.`)
-          return
-        }
         defender = rollCombat(read.setup)
       }
-      const rolled = rollCombat({ ...attackSetup, actions })
+      const rolled = defender?.tactic === DESPERATE_EVASION ? noRoll() : rollCombat({ ...attackSetup, actions })
       const limited = defender && character ? limitMargin(rolled, defender, limit) : rolled
       const opposed = showFight({ ...limited, attackerId: npc.id, targetId: opponentId, target: target.name, isExtra, defender })
       setOriginal(rolled)
@@ -274,14 +280,16 @@ export default function NpcAttack({ npc, mode, win, limit, campaignId, targets, 
   const canRoll = combatProblem === '' && !isRolling
   // "24: wins by 3, crit"
   const totalText = (rolledHand, total) => {
-    const margin = result.defender ? marginOfVictory({ hands: [{ total }] }, result.defender) : null
+    const { mov: margin, winner } = result.defender ? fightOutcome({ hands: [{ total }] }, result.defender) : { mov: null }
     const notes = [
-      margin !== null && (margin === 0 ? 'ties' : margin > 0 ? `wins by ${margin}` : `loses by ${-margin}`),
+      margin !== null && (winner === null ? 'ties' : winner === 'attacker' ? `wins by ${margin}` : `loses by ${-margin}`),
       rolledHand.critOn !== null && total >= rolledHand.critOn && 'crit',
     ].filter(Boolean).join(', ')
     return `${total}${notes && `: ${notes}`}${total === rolledHand.total ? ' (rolled)' : ''}`
   }
   const lowered = result && !isHeld ? original?.hands.filter(({ hand, total }) => result.hands.find(h => h.hand === hand).total !== total) : []
+
+  const isEvaded = result?.defender?.tactic === DESPERATE_EVASION
 
   return (
     <div style={{ marginTop: 8, padding: '12px 14px', background: 'var(--surface)', border: '1px solid var(--border2)', borderRadius: 6 }}>
@@ -335,7 +343,7 @@ export default function NpcAttack({ npc, mode, win, limit, campaignId, targets, 
       {showsForm && (
         <div style={{ marginBottom: 12 }}>
           <div style={side}>How {character.name} defends</div>
-          <DefenseForm defense={defense} setup={sheet.setup} onChange={setDefense} />
+          <DefenseForm defense={defense} setup={sheet.setup} onChange={setDefense} setsFerocity />
         </div>
       )}
 
@@ -362,7 +370,7 @@ export default function NpcAttack({ npc, mode, win, limit, campaignId, targets, 
           )}
           {result && (
             <div aria-live="polite">
-              <div style={side}>{npc.name} vs {result.target} · Actions spent: {result.actions}</div>
+              <div style={side}>{npc.name} vs {result.target}{isEvaded ? '. They use Desperate Evasion, so nobody rolls.' : ` · Actions spent: ${result.actions}`}</div>
               <div style={handRow}>{result.hands.map(hand => <HandResult key={hand.hand} hand={hand} />)}</div>
               {lowered.length > 0 && (
                 <div style={{ marginTop: 6, fontSize: '.8rem', color: 'var(--text3)' }}>
@@ -371,8 +379,8 @@ export default function NpcAttack({ npc, mode, win, limit, campaignId, targets, 
               )}
               {result.defender && (
                 <>
-                  <MovBanner mov={result.mov} winner={`${result.mov > 0 ? npc.name : result.target} wins`} />
-                  <div style={side}>{result.target} · Actions spent: {result.defender.actions}</div>
+                  <MovBanner fight={result} text={`${result.winner === 'attacker' ? npc.name : result.target} wins`} />
+                  {!isEvaded && <div style={side}>{result.target} · Actions spent: {result.defender.actions}{result.defender.tactic && ` · ${result.defender.tactic}`}</div>}
                   <div style={handRow}>{result.defender.hands.map(hand => <HandResult key={hand.hand} hand={hand} />)}</div>
                 </>
               )}

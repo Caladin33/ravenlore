@@ -9,6 +9,7 @@ import { cleanDamageRoll } from './damageRoll.js'
 export const NUMBER_TO_HIT = 15
 export const SHOT_ACTIONS = { min: 1, max: 6 }
 export const AIMED_ACTIONS = { min: 4, max: 8 }
+export const RAPID_ACTIONS = { min: 1, max: 1 }
 export const PENALTY_RANGE = { min: -20, max: 99 } // below 0 is a bonus
 
 // Skills that reduce the penalty. The GM allows for them, so they are only shown.
@@ -16,6 +17,16 @@ export const TARGETING_SKILLS = [
   'Targeting: Combat', 'Targeting: Cover', 'Targeting: Medium Range', 'Targeting: Long Range',
   'Targeting: Motion', 'Targeting: Obstructed',
 ]
+
+// Special attacks. Only one can be used for each shot.
+export const AIMED_SHOT = 'Aimed Shot' // keeps three dice
+export const RAPID_FIRE = 'Rapid Fire' // one die, with a bonus to hit
+export const OVERDRAW = 'Overdraw' // more damage, but 7s damage the bow
+export const SKY_SHOT = 'Sky Shot' // more Precision, one range further
+export const SKY_SHOT_PRECISION = 10
+const cleanSpecial = (name) => ([AIMED_SHOT, RAPID_FIRE, OVERDRAW, SKY_SHOT].includes(name) ? name : null)
+
+export const actionsFor = (special) => ({ [AIMED_SHOT]: AIMED_ACTIONS, [RAPID_FIRE]: RAPID_ACTIONS }[special] ?? SHOT_ACTIONS)
 
 const isWhole = (value, { min, max }) => Number.isInteger(value) && value >= min && value <= max
 
@@ -45,8 +56,6 @@ export function rangedBonuses({ weapon, damageBonus = 0, killerAim = 0, punishin
 // Wind Stance: -1 to hit for every 2 ranks the target has
 export const windPenaltyFor = (target) => Math.floor((target.windRank || 0) / 2)
 
-const keptCount = (aimed) => (aimed ? 3 : 2)
-
 // Marks the highest dice as kept
 function keepBest(values, keep) {
   const best = values.map((value, index) => ({ value, index })).sort((a, b) => b.value - a.value).slice(0, keep)
@@ -55,12 +64,12 @@ function keepBest(values, keep) {
 }
 
 // Works out a shot from its dice. A Hit Surplus of 0 is still a hit.
-function readShot({ label, sides, values, aimed, toHit, penalty, windPenalty }) {
-  const keep = keptCount(aimed)
+function readShot({ label, sides, values, special, toHit, bonus, penalty, windPenalty }) {
+  const keep = special === AIMED_SHOT ? 3 : 2
   const dice = keepBest(values, keep)
-  const total = dice.reduce((sum, die) => sum + (die.kept ? die.value : 0), toHit)
-  const critOn = toHit + keep * sides // every kept die at its highest
-  return { label, combatDie: `d${sides}`, dice, aimed, expertise: toHit, total, critOn, isCrit: total >= critOn, ...surplusOf(total, penalty, windPenalty) }
+  const total = dice.reduce((sum, die) => sum + (die.kept ? die.value : 0), toHit + bonus)
+  const critOn = toHit + bonus + keep * sides // every kept die at its highest
+  return { label, combatDie: `d${sides}`, dice, special, expertise: toHit, bonus, total, critOn, isCrit: total >= critOn, ...surplusOf(total, penalty, windPenalty) }
 }
 
 function surplusOf(total, penalty, windPenalty) {
@@ -68,23 +77,30 @@ function surplusOf(total, penalty, windPenalty) {
   return { penalty, windPenalty, surplus, isHit: surplus >= 0 }
 }
 
-// slot: one of calculate()'s rangedSlots. aimed: an Aimed Shot, which keeps three dice.
+// slot: one of calculate()'s rangedSlots. special: a special attack's name, or null.
+// bonus: what Rapid Fire adds to hit.
 // `expertise` in the result is the weapon's To Hit, so it has the same fields as a combat roll.
-export function rollShot({ slot, actions, aimed = false, penalty = 0, windPenalty = 0, roll = rollDie }) {
+export function rollShot({ slot, actions, special = null, bonus = 0, penalty = 0, windPenalty = 0, roll = rollDie }) {
   if (!slot || slot.error) throw new Error('Choose a ranged weapon')
-  const range = aimed ? AIMED_ACTIONS : SHOT_ACTIONS
+  const range = actionsFor(special)
   if (!isWhole(actions, range)) throw new RangeError(`Actions must be a whole number from ${range.min} to ${range.max}`)
   if (!isWhole(penalty, PENALTY_RANGE)) throw new RangeError(`The penalty must be a whole number from ${PENALTY_RANGE.min} to ${PENALTY_RANGE.max}`)
   const sides = dieSides(slot.combatDie)
   return readShot({
     label: slot.slotLabel || slot.name, sides, values: Array.from({ length: actions }, () => roll(sides)),
-    aimed, toHit: slot.marksmanship, penalty, windPenalty,
+    special, toHit: slot.marksmanship, bonus, penalty, windPenalty,
   })
 }
 
 // The same shot with a hit roll changed by lowerRoll()
 export function withHitRoll(shot, { dice, total, isCrit }) {
   return { ...shot, dice, total, isCrit, ...surplusOf(total, shot.penalty, shot.windPenalty) }
+}
+
+// What Overdraw did to the bow, or ''. Only the dice that count matter, hit or miss.
+export function overdrawText({ special, dice }) {
+  const sevens = special === OVERDRAW ? dice.filter(die => die.kept && die.value === 7).length : 0
+  return sevens > 1 ? 'Two 7s: the bow cracks!' : sevens === 1 ? 'A 7: the bowstring snaps or stretches!' : ''
 }
 
 // ── DAMAGE ────────────────────────────────────────────────────────────────────
@@ -101,8 +117,11 @@ export function rangedSlot(slot) {
 // What rollDamage() and replayDamage() need for a shot that hit
 export function shotDamage({ slot, shot, target, rear = false, extraDamage = 0 }) {
   if (!shot.isHit) throw new Error('This shot missed')
+  const effect = shot.special === OVERDRAW ? { damage: shot.surplus } // +1 for each point
+    : shot.special === SKY_SHOT ? { precision: SKY_SHOT_PRECISION } : null
   return {
     slots: [rangedSlot(slot)], mainIndex: 0, target, mov: shot.surplus, mainCrits: shot.isCrit ? 1 : 0, rear, extraDamage,
+    special: effect && { name: shot.special, main: effect },
   }
 }
 
@@ -116,16 +135,19 @@ const cleanText = (value, max) => (typeof value === 'string' ? value.trim().slic
 // ...what rollShot() returns }, or null if anything is wrong
 export function cleanShot(shot) {
   const id = cleanText(shot?.id, 64)
-  const { aimed, rear, dice, expertise, penalty, windPenalty, hands } = shot ?? {}
-  if (!id || typeof aimed !== 'boolean' || typeof rear !== 'boolean' || !Array.isArray(dice) || !Array.isArray(hands)) return null
-  if (!isWhole(dice.length, aimed ? AIMED_ACTIONS : SHOT_ACTIONS) || !isWhole(expertise, { min: -999, max: 999 })) return null
+  const special = cleanSpecial(shot?.special)
+  const { rear, dice, expertise, penalty, windPenalty, hands } = shot ?? {}
+  if (!id || typeof rear !== 'boolean' || !Array.isArray(dice) || !Array.isArray(hands)) return null
+  if (!isWhole(dice.length, actionsFor(special)) || !isWhole(expertise, { min: -999, max: 999 })) return null
   if (!isWhole(penalty, PENALTY_RANGE) || !isWhole(windPenalty, { min: 0, max: 99 })) return null
+  const bonus = special === RAPID_FIRE ? shot.bonus : 0
+  if (!isWhole(bonus, { min: 0, max: 99 })) return null
   let sides
   try { sides = dieSides(shot.combatDie) } catch { return null }
   if (sides > 999 || !dice.every(die => isWhole(die?.value, { min: 1, max: sides }))) return null
 
   const read = readShot({
-    label: cleanText(shot.label, 60) || 'Weapon', sides, values: dice.map(die => die.value), aimed, toHit: expertise, penalty, windPenalty,
+    label: cleanText(shot.label, 60) || 'Weapon', sides, values: dice.map(die => die.value), special, toHit: expertise, bonus, penalty, windPenalty,
   })
   const shared = {
     id, kind: 'shot',
@@ -137,6 +159,7 @@ export function cleanShot(shot) {
 
   const damage = hands.length === 1 && cleanDamageRoll({ ...shared, mov: read.surplus, hands })
   if (!damage || damage.hands[0].crits.rolled !== (read.isCrit ? 1 : 0)) return null
+  if (damage.hands[0].damage.special !== (special === OVERDRAW ? read.surplus : 0)) return null
   return { ...shared, hands: damage.hands }
 }
 
@@ -149,7 +172,8 @@ export function targetingSkills(character) {
     .filter(({ rank }) => rank > 0)
 }
 
-// { id, character, weapon, target (names), windPenalty (taken off as well), skills }, or null
+// { id, character, weapon, target (names), windPenalty (taken off as well), skills,
+//   special (a special attack's name, or null) }, or null
 export function cleanPenaltyAsk(ask) {
   const id = cleanText(ask?.id, 64)
   const [character, weapon, target] = [ask?.character, ask?.weapon, ask?.target].map(name => cleanText(name, 60))
@@ -158,7 +182,7 @@ export function cleanPenaltyAsk(ask) {
     const rank = ask.skills.find(skill => skill?.name === name)?.rank
     return isWhole(rank, { min: 1, max: 99 }) ? [{ name, rank }] : []
   })
-  return { id, character, weapon, target, windPenalty: ask.windPenalty, skills }
+  return { id, character, weapon, target, windPenalty: ask.windPenalty, skills, special: cleanSpecial(ask.special) }
 }
 
 export function cleanPenaltyAnswer(answer) {

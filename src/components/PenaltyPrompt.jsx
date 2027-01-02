@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import { usePenaltyAsks } from '../utils/campaignRolls'
-import { PENALTY_RANGE } from '../utils/rangedRoll'
+import { useGmQuestion } from '../utils/campaignRolls'
+import { PENALTY_RANGE, SKY_SHOT } from '../utils/rangedRoll'
 
 const field = {
   width: 90, background: 'var(--bg2)', border: '1px solid var(--border)', color: 'var(--text)',
@@ -39,13 +39,13 @@ export function PenaltyForm({ label, submitLabel, onSubmit, isBusy = false, take
   )
 }
 
-function Prompt({ ask, waiting, answerPenalty, closePenalty }) {
+function Prompt({ ask, waiting, answer: sendAnswer, close }) {
   const [status, setStatus] = useState('open') // 'open' | 'sending' | 'failed'
-  const question = `${ask.character} shoots ${ask.weapon} at ${ask.target}, penalty?`
+  const question = `${ask.character} shoots ${ask.weapon} at ${ask.target}${ask.special ? ` (${ask.special})` : ''}, penalty?`
 
   const answer = async (penalty) => {
     setStatus('sending')
-    if (!await answerPenalty(ask.id, penalty)) setStatus('failed')
+    if (!await sendAnswer(ask, { penalty })) setStatus('failed')
   }
 
   return (
@@ -57,21 +57,24 @@ function Prompt({ ask, waiting, answerPenalty, closePenalty }) {
       <div aria-live="assertive" style={{ marginBottom: 10, fontSize: '1.1rem', color: 'var(--gold2)', overflowWrap: 'anywhere' }}>{question}</div>
       <PenaltyForm label="Penalty" submitLabel="OK" onSubmit={answer} isBusy={status === 'sending'} takeFocus>
         <button type="button" onClick={() => answer(0)} disabled={status === 'sending'} style={button}>No penalty</button>
-        <button type="button" onClick={() => closePenalty(ask.id)} title="Close this without answering. The player can type the penalty." style={button}>Close</button>
+        <button type="button" onClick={() => close(ask.id)} title="Close this without answering. The player can type the penalty." style={button}>Close</button>
       </PenaltyForm>
+      {ask.special === SKY_SHOT && (
+        <div style={{ ...small, color: 'var(--gold2)' }}>Sky Shot: count one range further in your number. It can't reach a target already at this weapon's longest range.</div>
+      )}
       {ask.skills.length > 0 && (
         <div style={small}>{ask.character} has {ask.skills.map(({ name, rank }) => `${name} ${rank}`).join(', ')}. Allow for {ask.skills.length === 1 ? 'it' : 'these'} in your number.</div>
       )}
       {ask.windPenalty > 0 && <div style={small}>{ask.target}'s Wind Stance takes off another {ask.windPenalty} by itself.</div>}
       {status === 'failed' && <div role="status" style={{ ...small, color: '#c94a4a' }}>That didn't reach the player. Try again, or tell them the number.</div>}
-      {waiting > 0 && <div style={small}>{waiting} more shot{waiting === 1 ? '' : 's'} waiting</div>}
+      {waiting > 0 && <div style={small}>{waiting} more waiting</div>}
     </div>
   )
 }
 
-// Asks the GM for the penalty when a player shoots. Oldest shot first.
+// Asks the GM for the penalty when a player shoots. CheckPrompt shares its queue, oldest first.
 export default function PenaltyPrompt({ campaignId }) {
-  const { asks, answerPenalty, closePenalty } = usePenaltyAsks(campaignId)
-  if (asks.length === 0) return null
-  return <Prompt key={asks[0].id} ask={asks[0]} waiting={asks.length - 1} answerPenalty={answerPenalty} closePenalty={closePenalty} />
+  const { question, waiting, answer, close } = useGmQuestion(campaignId)
+  if (question?.kind !== 'penalty') return null
+  return <Prompt key={question.id} ask={question} waiting={waiting} answer={answer} close={close} />
 }

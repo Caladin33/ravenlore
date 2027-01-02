@@ -1,5 +1,5 @@
-import { MAX_ACTIONS, MIN_ACTIONS, SHIELD_SLOT } from '../utils/combatRoll'
-import { DEFENSE_STANCES } from '../utils/characterTarget'
+import { DESPERATE_EVASION, MAX_ACTIONS, MIN_ACTIONS } from '../utils/combatRoll'
+import { defenseText } from '../utils/characterTarget'
 
 const label = {
   fontSize: '.58rem', letterSpacing: '.18em', color: 'var(--text3)',
@@ -13,69 +13,59 @@ const checkRow = {
   display: 'flex', alignItems: 'center', gap: 8, minHeight: 34, fontSize: '.88rem', color: 'var(--text2)',
 }
 
-// How a character defends: weapons, actions, stance and Ferocity.
+// How a character defends. Weapons, stance and form come from the sheet, so they are only shown.
 // defense: the choices (see DEFAULT_DEFENSE); setup: what resolveDefense() made of them
-// isShot: leaves out what makes no difference to a shot (actions, Ferocity, and every stance but Wind)
-export default function DefenseForm({ defense, setup, onChange, isShot = false }) {
-  const { options, mainIndex, offIndex, stance, stanceRanks, levelMissing } = setup
+// isShot: leaves out what makes no difference to a shot (actions and Ferocity)
+// setsFerocity: for the GM, because Ferocity is kept only on the player's device
+export default function DefenseForm({ defense, setup, onChange, isShot = false, setsFerocity = false }) {
+  const { isSet, levelMissing, ferocityLevel, tactics, tactic } = setup
   const change = (changes) => onChange({ ...defense, ...changes })
-  const knownStances = Object.entries(DEFENSE_STANCES).filter(([key]) => stanceRanks[key] > 0 && (!isShot || key === 'wind'))
-
-  const optionText = ({ slot, index }) => {
-    const name = slot.slotLabel || slot.name
-    return index === SHIELD_SLOT ? name : `${index + 1}. ${name}`
-  }
-  const offhandNote = offIndex !== null && offIndex === mainIndex ? ' (two-handed)' : ''
 
   return (
-    <div>
-      <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', marginBottom: 6 }}>
-        <label style={{ flex: '1 1 140px', minWidth: 0 }}>
-          <span style={label}>Main Hand</span>
-          <select value={mainIndex ?? ''} disabled={options.length === 0} onChange={e => change({ main: Number(e.target.value) })} style={field}>
-            {options.length === 0 && <option value="">No weapons</option>}
-            {options.map(o => <option key={o.index} value={o.index}>{optionText(o)}</option>)}
-          </select>
-        </label>
-        <label style={{ flex: '1 1 140px', minWidth: 0 }}>
-          <span style={label}>Offhand{offhandNote}</span>
-          <select value={offIndex ?? ''} onChange={e => change({ off: e.target.value === '' ? null : Number(e.target.value) })} style={field}>
+    <div style={{ display: 'flex', gap: '8px 18px', flexWrap: 'wrap', alignItems: 'flex-end' }}>
+      <div style={{ flex: '1 1 180px', minWidth: 0 }}>
+        <span style={label}>Defending With</span>
+        <div style={{ padding: '6px 0', color: 'var(--text)', fontSize: '.95rem', overflowWrap: 'anywhere' }}>
+          {defenseText(setup)}
+          {!setsFerocity && !isShot && defense.ferocity && ` · Ferocity${ferocityLevel === null ? '' : ` ${ferocityLevel}`}`}
+          {!isSet && <span style={{ color: 'var(--text3)', fontSize: '.8rem' }}> (a guess: nothing is equipped)</span>}
+        </div>
+      </div>
+      {!isShot && tactics.length > 0 && (
+        <label style={{ flex: '1 1 150px' }}>
+          <span style={label}>Special Attack</span>
+          <select value={tactic ?? ''} onChange={e => change({ tactic: e.target.value || null })} style={field}>
             <option value="">None</option>
-            {options.map(o => <option key={o.index} value={o.index}>{optionText(o)}</option>)}
+            {tactics.map(({ name }) => <option key={name} value={name}>{name}</option>)}
           </select>
         </label>
-        {!isShot && <label style={{ flex: '0 1 80px' }}>
+      )}
+      {!isShot && tactic !== DESPERATE_EVASION && (
+        <label style={{ flex: '0 1 80px' }}>
           <span style={label}>Actions</span>
           <select value={defense.actions} onChange={e => change({ actions: Number(e.target.value) })} style={field}>
             {Array.from({ length: MAX_ACTIONS - MIN_ACTIONS + 1 }, (_, i) => MIN_ACTIONS + i)
               .map(n => <option key={n} value={n}>{n}</option>)}
           </select>
-        </label>}
-      </div>
-
-      <div style={{ display: 'flex', alignItems: 'center', gap: '4px 18px', flexWrap: 'wrap' }}>
-        {knownStances.length > 0 && (
-          <label style={checkRow}>
-            Stance
-            <select value={stance} onChange={e => change({ stance: e.target.value })} style={{ ...field, width: 'auto', padding: '5px 8px' }}>
-              <option value="none">None</option>
-              {knownStances.map(([key, name]) => <option key={key} value={key}>{name} {stanceRanks[key]}</option>)}
-            </select>
-          </label>
-        )}
-        {!isShot && <label style={{ ...checkRow, cursor: 'pointer' }}>
+        </label>
+      )}
+      {!isShot && setsFerocity && (
+        <label style={{ ...checkRow, cursor: 'pointer' }}>
           <input type="checkbox" checked={defense.ferocity} onChange={e => change({ ferocity: e.target.checked })} />
           Ferocity
-        </label>}
-        {!isShot && defense.ferocity && (
-          <label style={checkRow}>
-            Spell level
-            <input type="number" min="1" step="1" value={defense.ferocityLevel} aria-invalid={levelMissing}
-              onChange={e => change({ ferocityLevel: e.target.value })}
-              style={{ ...field, width: 70, padding: '5px 8px', ...(levelMissing ? { border: '1px solid #c94a4a' } : {}) }} />
-          </label>
-        )}
-      </div>
+        </label>
+      )}
+      {!isShot && setsFerocity && defense.ferocity && (
+        <label style={checkRow}>
+          Spell level
+          <input type="number" min="1" step="1" value={defense.ferocityLevel} aria-invalid={levelMissing}
+            onChange={e => change({ ferocityLevel: e.target.value })}
+            style={{ ...field, width: 70, padding: '5px 8px', ...(levelMissing ? { border: '1px solid #c94a4a' } : {}) }} />
+        </label>
+      )}
+      {!isShot && tactic && (
+        <div role="status" style={{ flex: '1 1 100%', fontSize: '.82rem', color: 'var(--text2)' }}>{tactic}: {tactics.find(({ name }) => name === tactic).summary}.</div>
+      )}
     </div>
   )
 }

@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react'
 import { DEFAULT_ACTIONS } from '../utils/combatRoll'
 import { LOCATIONS, parseDamage } from '../utils/damageRoll'
-import { useAskPenalty, useCampaignRolls, useCampaignTargets } from '../utils/campaignRolls'
+import { useAskGm, useCampaignRolls, useCampaignTargets } from '../utils/campaignRolls'
 import { pickPart, replayDamage } from '../utils/gmAdjust'
-import { AIMED_ACTIONS, NUMBER_TO_HIT, SHOT_ACTIONS, rollShot, shotDamage, targetingSkills, windPenaltyFor } from '../utils/rangedRoll'
+import { NUMBER_TO_HIT, RAPID_FIRE, actionsFor, overdrawText, rollShot, shotDamage, targetingSkills, windPenaltyFor } from '../utils/rangedRoll'
 import { DamageHand } from './DamageRoller'
 import { PenaltyForm } from './PenaltyPrompt'
 import TargetPicker from './TargetPicker'
@@ -31,7 +31,7 @@ export function ShotResult({ shot }) {
   return (
     <div style={{ background: 'var(--bg2)', border: `1px solid ${shot.isHit && shot.isCrit ? 'var(--gold2)' : 'var(--border)'}`, borderRadius: 6, padding: '10px 12px', marginBottom: 10 }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 10 }}>
-        <span style={{ color: 'var(--gold2)', fontWeight: 600, overflowWrap: 'anywhere', minWidth: 0 }}>{shot.label}{shot.aimed ? ' (Aimed Shot)' : ''}</span>
+        <span style={{ color: 'var(--gold2)', fontWeight: 600, overflowWrap: 'anywhere', minWidth: 0 }}>{shot.label}{shot.special && ` (${shot.special})`}</span>
         <span style={{ flexShrink: 0, color, fontWeight: 700, fontSize: '1.1rem' }}>{shot.isHit ? `Hit Surplus ${shot.surplus}` : 'Miss'}</span>
       </div>
       <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 5, margin: '8px 0 4px', fontSize: '.85rem', color: 'var(--text2)' }}>
@@ -48,14 +48,16 @@ export function ShotResult({ shot }) {
       </div>
       {!shot.isHit && <div style={{ fontSize: '.8rem', color: 'var(--text3)' }}>Hit Surplus {shot.surplus}. It needs 0 or more to hit.</div>}
       {shot.isHit && shot.isCrit && <div style={{ color: 'var(--gold2)', fontWeight: 700, letterSpacing: '.12em' }}>CRITICAL HIT</div>}
+      {overdrawText(shot) && <div style={{ color: '#ff9f43', fontWeight: 700 }}>{overdrawText(shot)}</div>}
     </div>
   )
 }
 
 // "+ 7 to hit - 3 penalty - 1 Wind - 15"
-function shotText({ expertise, penalty, windPenalty }) {
+function shotText({ expertise, bonus, penalty, windPenalty }) {
   return [
     `${expertise < 0 ? '-' : '+'} ${Math.abs(expertise)} to hit`,
+    bonus > 0 && `+ ${bonus} ${RAPID_FIRE}`,
     penalty !== 0 && `${penalty < 0 ? '+' : '-'} ${Math.abs(penalty)} ${penalty < 0 ? 'bonus' : 'penalty'}`,
     windPenalty > 0 && `- ${windPenalty} Wind`,
     `- ${NUMBER_TO_HIT}`,
@@ -63,31 +65,27 @@ function shotText({ expertise, penalty, windPenalty }) {
 }
 
 // Shoots a ranged weapon. The GM gives the penalty first, then everything is rolled at once.
-export default function RangedRoller({ character, stats }) {
+// held: what heldWeapons() returns, with at least one ranged weapon
+// special: the special attack being made, from rangedSpecials(), or null
+export default function RangedRoller({ character, held, special = null, targetChoice, onTargetChoice }) {
   const { campaignId } = character
   const { shareShot } = useCampaignRolls(campaignId)
   const { targets, status } = useCampaignTargets(campaignId)
-  const { canType, askPenalty, givePenalty, cancelPenalty } = useAskPenalty(campaignId)
+  const { canAnswer, ask, give, cancel } = useAskGm(campaignId, 'penalty')
   const [weaponChoice, setWeaponChoice] = useState(0)
-  const [isAimed, setIsAimed] = useState(false)
-  const [actions, setActions] = useState(DEFAULT_ACTIONS)
+  const range = actionsFor(special?.name)
+  const [actions, setActions] = useState(Math.min(range.max, Math.max(range.min, DEFAULT_ACTIONS)))
   const [rear, setRear] = useState(false)
   const [extra, setExtra] = useState('0')
-  const [targetChoice, setTargetChoice] = useState({ id: '', custom: null, isExtra: false })
   const [isWaiting, setIsWaiting] = useState(false) // for the penalty
   const [attack, setAttack] = useState(null) // the last shot: { shot, target, rear, setup, rolled, progress }
 
   // Leaving the page takes the pop-up off the GM's screen
-  useEffect(() => cancelPenalty, [cancelPenalty])
+  useEffect(() => cancel, [cancel])
 
-  const options = stats.rangedSlots.map((slot, index) => ({ slot, index })).filter(({ slot }) => slot && !slot.error)
-  if (options.length === 0) return null
-
-  const slot = (options.find(o => o.index === weaponChoice) ?? options[0]).slot
+  const weapons = special?.weapons ?? held.ranged
+  const slot = weapons[weaponChoice] ?? weapons[0]
   const target = targetChoice.id === 'custom' ? targetChoice.custom : targets.find(t => t.id === targetChoice.id) ?? null
-  const canAim = (parseInt(character.martialSkills?.['Aimed Shot']?.rank) || 0) > 0
-  const aimed = canAim && isAimed
-  const range = aimed ? AIMED_ACTIONS : SHOT_ACTIONS
   const extraDamage = extra.trim() === '' ? 0 : /^-?\d{1,3}$/.test(extra.trim()) ? Number(extra) : null
   const pending = attack?.progress?.waiting ?? null
 
@@ -96,11 +94,6 @@ export default function RangedRoller({ character, stats }) {
       : !target ? 'Choose a target.'
         : extraDamage === null ? 'Extra damage must be a whole number.' : ''
   const canShoot = problem === '' && !isWaiting
-
-  const chooseAimed = (isOn) => {
-    setIsAimed(isOn)
-    setActions(isOn ? AIMED_ACTIONS.min : DEFAULT_ACTIONS)
-  }
 
   // Shows the shot, and shares it unless a body part still has to be picked
   const update = (next) => {
@@ -113,12 +106,13 @@ export default function RangedRoller({ character, stats }) {
     const windPenalty = windPenaltyFor(target)
     setAttack(null)
     setIsWaiting(true)
-    const penalty = await askPenalty({
-      character: character.name, weapon: slot.slotLabel || slot.name, target: target.name, windPenalty, skills: targetingSkills(character),
+    const answer = await ask({
+      character: character.name, weapon: slot.slotLabel || slot.name, target: target.name, windPenalty, skills: targetingSkills(character), special: special?.name ?? null,
     })
     setIsWaiting(false)
-    if (penalty === null) return // cancelled
-    const shot = rollShot({ slot, actions, aimed, penalty, windPenalty })
+    if (!answer) return // cancelled
+    const { penalty } = answer
+    const shot = rollShot({ slot, actions, special: special?.name, bonus: special?.name === RAPID_FIRE ? special.rank : 0, penalty, windPenalty })
     const setup = shot.isHit ? shotDamage({ slot, shot, target, rear, extraDamage }) : null
     update({ shot, target, rear, setup, ...(setup ? replayDamage(setup) : {}) })
   }
@@ -128,19 +122,27 @@ export default function RangedRoller({ character, stats }) {
 
   return (
     <div style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 8, padding: '14px 18px', fontFamily: 'Georgia, serif' }}>
-      <span style={{ ...label, color: 'var(--gold)', letterSpacing: '.2em', fontSize: '.65rem', marginBottom: 12 }}>Ranged Attack</span>
+      <span style={{ ...label, color: 'var(--gold)', letterSpacing: '.2em', fontSize: '.65rem', marginBottom: 12 }}>{special?.name ?? 'Ranged Attack'}</span>
+      {special && <div style={{ marginBottom: 12, fontSize: '.85rem', color: 'var(--text2)' }}>{special.summary}.</div>}
 
       <fieldset disabled={isWaiting} style={{ border: 0, margin: 0, padding: 0, minWidth: 0 }}>
         <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'flex-end', marginBottom: 12 }}>
+          {weapons.length === 1 ? (
+          <div style={{ flex: '1 1 160px', minWidth: 0 }}>
+            <span style={label}>Weapon</span>
+            <div style={{ padding: '6px 0', fontSize: '.95rem', color: 'var(--text)', overflowWrap: 'anywhere' }}>{slot.slotLabel || slot.name}</div>
+          </div>
+          ) : (
           <label style={{ flex: '1 1 160px', minWidth: 0 }}>
             <span style={label}>Weapon</span>
-            <select value={options.find(o => o.slot === slot).index} onChange={e => setWeaponChoice(Number(e.target.value))} style={field}>
-              {options.map(o => <option key={o.index} value={o.index}>{o.slot.slotLabel || o.slot.name}</option>)}
+            <select value={weapons.indexOf(slot)} onChange={e => setWeaponChoice(Number(e.target.value))} style={field}>
+              {weapons.map((option, index) => <option key={index} value={index}>{option.slotLabel || option.name}</option>)}
             </select>
           </label>
+          )}
           <label style={{ flex: '0 1 90px' }}>
             <span style={label}>Actions</span>
-            <select value={Math.min(range.max, Math.max(range.min, actions))} onChange={e => setActions(Number(e.target.value))} style={field}>
+            <select value={actions} onChange={e => setActions(Number(e.target.value))} style={field}>
               {Array.from({ length: range.max - range.min + 1 }, (_, i) => range.min + i).map(n => <option key={n} value={n}>{n}</option>)}
             </select>
           </label>
@@ -156,15 +158,8 @@ export default function RangedRoller({ character, stats }) {
             <input type="number" step="1" value={extra} aria-invalid={extraDamage === null} onChange={e => setExtra(e.target.value)}
               style={{ ...field, ...(extraDamage === null ? { border: '1px solid #c94a4a' } : {}) }} />
           </label>
-          {canAim && (
-            <label title="Keeps the best three dice. Uses 4 to 8 actions, with at least two saved from last turn."
-              style={{ display: 'flex', alignItems: 'center', gap: 8, minHeight: 34, cursor: 'pointer', fontSize: '.88rem', color: 'var(--text2)' }}>
-              <input type="checkbox" checked={aimed} onChange={e => chooseAimed(e.target.checked)} />
-              Aimed Shot
-            </label>
-          )}
         </div>
-        <TargetPicker targets={targets} status={status} choice={targetChoice} target={target} onChange={setTargetChoice} showExtra={false} />
+        <TargetPicker targets={targets} status={status} choice={targetChoice} target={target} onChange={onTargetChoice} showExtra={false} />
       </fieldset>
 
       <button type="button" onClick={shoot} disabled={!canShoot} style={{
@@ -178,13 +173,13 @@ export default function RangedRoller({ character, stats }) {
 
       {isWaiting && (
         <div style={{ marginTop: 10, display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
-          {canType && (
+          {canAnswer && (
             <div>
               <div role="status" style={{ marginBottom: 6, fontSize: '.85rem', color: 'var(--gold2)' }}>If your GM tells you the penalty, type it here. 0 for none.</div>
-              <PenaltyForm label="Penalty from your GM" submitLabel="Use Penalty" onSubmit={givePenalty} />
+              <PenaltyForm label="Penalty from your GM" submitLabel="Use Penalty" onSubmit={penalty => give({ penalty })} />
             </div>
           )}
-          <button type="button" onClick={cancelPenalty} style={{ ...smallButton, color: 'var(--text2)' }}>Cancel Shot</button>
+          <button type="button" onClick={cancel} style={{ ...smallButton, color: 'var(--text2)' }}>Cancel Shot</button>
         </div>
       )}
 

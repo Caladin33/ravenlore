@@ -489,6 +489,7 @@ const handleWizardComplete = async (newCharacter) => {
             character={selectedCharacter}
             onBack={() => navigate('sheet')}
             onSave={(updated) => { handleUpdateCharacter(updated); navigate('sheet') }}
+            onUpdateCharacter={handleUpdateCharacter}
             onSubmitPending={handleSubmitPending}
             gmModeActive={gmModeActive}
             stats={selectedCharacterStats}

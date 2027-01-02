@@ -5,6 +5,7 @@ import armorData from '../data/armor.json'
 import martialSkillsData from '../data/martialSkills.json'
 import druidFormsData from '../data/druidForms.json'
 import spellsData from '../data/spells.json'
+import CheckRoller from './CheckRoller'
 // ── MAGIC COLORS ──────────────────────────────────────────────────────────────
 const MAGIC_COLORS = {
   order:     { bg: '#0d0d0d', accent: '#888888', border: '#444444' },
@@ -21,17 +22,12 @@ function getFormData(formName) {
   return druidFormsData.find(f => f.name === formName) || null
 }
 
-// Resolve "Yours", "Yours+2", "Yours-1", or fixed number
-function resolveAttr(formValue, charValue) {
-  if (formValue === undefined || formValue === null) return { value: charValue, mode: 'yours' }
-  if (typeof formValue === 'number') return { value: formValue, mode: 'fixed' }
-  const str = String(formValue)
-  if (str === 'Yours') return { value: charValue, mode: 'yours' }
-  const plusMatch = str.match(/^Yours\+(\d+)$/)
-  if (plusMatch) return { value: charValue + parseInt(plusMatch[1]), mode: 'bonus', bonus: `+${plusMatch[1]}` }
-  const minusMatch = str.match(/^Yours-(\d+)$/)
-  if (minusMatch) return { value: charValue - parseInt(minusMatch[1]), mode: 'bonus', bonus: `-${minusMatch[1]}` }
-  return { value: charValue, mode: 'yours' }
+// How a form changes an attribute: "Yours", "Yours+2", "Yours-1", or a fixed number.
+// value already includes the form. before is what it was without it, where that can be told.
+function formChange(formValue, value) {
+  if (typeof formValue === 'number') return { value, before: value, mode: 'fixed' }
+  const bonus = parseInt(/^Yours([+-]\d+)$/.exec(String(formValue ?? ''))?.[1]) || 0
+  return { value, before: value - bonus, mode: bonus === 0 ? 'yours' : 'bonus' }
 }
 
 // Get chosen druid form options for the dropdown
@@ -303,6 +299,8 @@ function SessionRow({ stats, character, activeForm, onFormChange }) {
         </span>
       </div>
 
+      <CheckRoller character={character} stats={stats} />
+
       {/* Form attack info when transformed */}
       {formData && (
         <div style={{ display:'flex', flexDirection:'column', gap:2 }}>
@@ -345,20 +343,15 @@ export function AttributeBlock({ stats, character, onUpdateCharacter }) {
   const onFormChange = (formName) => onUpdateCharacter({ ...character, activeForm: formName })
 
   // Resolve transformed attributes
-  const strResolved = formData ? resolveAttr(formData.str, attrs.str.effective) : null
-  const dexResolved = formData ? resolveAttr(formData.dex, attrs.dex.effective) : null
-  const conResolved = formData ? resolveAttr(formData.con, attrs.con.effective) : null
-  const awResolved  = formData ? { value: attrs.aw.effective + (formData.awarenessBonus || 0), mode: formData.awarenessBonus !== 0 ? 'bonus' : 'yours' } : null
+  const strResolved = formData ? formChange(formData.str, attrs.str.effective) : null
+  const dexResolved = formData ? formChange(formData.dex, attrs.dex.effective) : null
+  const conResolved = formData ? formChange(formData.con, attrs.con.effective) : null
+  const awBonus     = formData?.awarenessBonus || 0
+  const awResolved  = formData ? { value: attrs.aw.effective, before: attrs.aw.effective - awBonus, mode: awBonus !== 0 ? 'bonus' : 'yours' } : null
 
-  // Transformed derived stats
-  const strEff = formData ? strResolved.value : attrs.str.effective
-  const dexEff = formData ? dexResolved.value : attrs.dex.effective
-  const conEff = formData ? conResolved.value : attrs.con.effective
-  const awEff  = formData ? awResolved.value  : attrs.aw.effective
-
-  const dexExp = lookupAttr('dexterity', dexEff, 'expertise')
-  const dexPR  = lookupAttr('dexterity', dexEff, 'precision')
-  const awEv   = lookupAttr('awareness',  awEff,  'evasionBonus')
+  const dexExp = lookupAttr('dexterity', attrs.dex.effective, 'expertise')
+  const dexPR  = lookupAttr('dexterity', attrs.dex.effective, 'precision')
+  const awEv   = lookupAttr('awareness',  attrs.aw.effective,  'evasionBonus')
 
   const evasionDisplay = `${stats.evasion}(${stats.rearEvasion})`
 
@@ -374,19 +367,19 @@ export function AttributeBlock({ stats, character, onUpdateCharacter }) {
         </div>
       )}
 
-      <AttrRow abbr="STR" current={attrs.str.effective} checkMod={attrs.str.checkMod}
+      <AttrRow abbr="STR" current={strResolved?.before ?? attrs.str.effective} checkMod={attrs.str.checkMod}
         transformed={!!formData} transformedValue={strResolved?.value} transformMode={strResolved?.mode}
         derivedLabel="Dmg Bonus" derivedValue={stats.damageBonus>=0?`+${stats.damageBonus}`:stats.damageBonus}
        detailContent={<><DI label="Rolled STR" value={getBase('str')} /><DI label="Punishing Blows" value={parseInt(character.martialSkills?.['Punishing Blows']?.rank) || 0} /></>}
         tourLeftId="sheet-attr-left" tourRightId="sheet-attr-derived" />
 
-      <AttrRow abbr="DEX" current={attrs.dex.effective} checkMod={attrs.dex.checkMod}
+      <AttrRow abbr="DEX" current={dexResolved?.before ?? attrs.dex.effective} checkMod={attrs.dex.checkMod}
         transformed={!!formData} transformedValue={dexResolved?.value} transformMode={dexResolved?.mode}
         derivedLabel="Initiative" derivedValue={`+${stats.initiative}`}
         detailContent={<><DI label="Rolled DEX" value={getBase('dex')} /><DI label="Exp. Bonus" value={dexExp>=0?`+${dexExp}`:dexExp} /><DI label="PR Bonus" value={dexPR>=0?`+${dexPR}`:dexPR} /></>}
         tourLeftId="sheet-attr-left" tourRightId="sheet-attr-derived" />
 
-      <AttrRow abbr="CON" current={attrs.con.effective} checkMod={attrs.con.checkMod}
+      <AttrRow abbr="CON" current={conResolved?.before ?? attrs.con.effective} checkMod={attrs.con.checkMod}
         transformed={!!formData} transformedValue={conResolved?.value} transformMode={conResolved?.mode}
         derivedValue={<span style={{ fontSize:'.85rem', color:'var(--text2)', fontFamily:'Georgia, serif' }}>Carrying {carriedLbs} of {maxWeight} lbs</span>}
         detailContent={<>
@@ -398,8 +391,8 @@ export function AttributeBlock({ stats, character, onUpdateCharacter }) {
         </>}
         tourLeftId="sheet-attr-left" tourRightId="sheet-attr-derived" />
 
-      <AttrRow abbr="AW" current={attrs.aw.effective} checkMod={attrs.aw.checkMod}
-        transformed={!!(formData && formData.awarenessBonus !== 0)} transformedValue={awResolved?.value} transformMode={awResolved?.mode}
+      <AttrRow abbr="AW" current={awResolved?.before ?? attrs.aw.effective} checkMod={attrs.aw.checkMod}
+        transformed={awBonus !== 0} transformedValue={awResolved?.value} transformMode={awResolved?.mode}
         derivedLabel="Evasion" derivedValue={evasionDisplay}
         detailContent={<><DI label="Rolled AW" value={getBase('aw')} /><DI label="Skill Cap" value={stats.skillCap} /><DI label="Ev. Bonus (AW)" value={awEv>=0?`+${awEv}`:awEv} /></>}
         tourLeftId="sheet-attr-left" tourRightId="sheet-attr-derived" />

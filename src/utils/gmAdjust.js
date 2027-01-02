@@ -1,7 +1,7 @@
 // The GM's quiet adjustments to NPC rolls, and the settings for them.
 // An adjusted roll is one the dice could really have given, in the same format as any
 // other. Nothing here is ever sent: only the finished roll is.
-import { cleanSide, dieSides, marginOfVictory, rollCombat, rollDie, rollHand } from './combatRoll.js'
+import { FEND_OFF, bestTotal, cleanSide, dieSides, marginOfVictory, rollCombat, rollDie, rollHand } from './combatRoll.js'
 import { LOCATIONS, chooseLocation, rollDamage } from './damageRoll.js'
 import { withHitRoll } from './rangedRoll.js'
 import { npcSlots } from './targets.js'
@@ -49,7 +49,7 @@ export function lowerRoll(hand, total, roll = rollDie) {
     name: hand.label, combatDie: hand.combatDie, expertise: hand.expertise,
     critNumber: hand.critOn === null ? 0 : hand.critOn - hand.expertise,
   }
-  return { hand: hand.hand, ...rollHand({ slot, actions: dice.length, roll: () => dice.shift() }) }
+  return { hand: hand.hand, ...rollHand({ slot, actions: dice.length, roll: () => dice.shift() }), ...('bonus' in hand ? { bonus: 0 } : {}) }
 }
 
 // Lowers an NPC's roll so it beats the opponent by `limit` at most. null = no limit.
@@ -58,9 +58,10 @@ export function lowerRoll(hand, total, roll = rollDie) {
 export function limitMargin(npcRoll, opponentRoll, limit, roll = rollDie) {
   if (limit === null) return npcRoll
   const hands = npcRoll.hands.map(hand => {
-    const margin = marginOfVictory({ hands: [hand] }, opponentRoll)
-    if (margin <= limit) return hand
-    const total = hand.total - margin + (limit > 1 ? roll(limit) : limit)
+    if (marginOfVictory({ hands: [hand] }, opponentRoll) <= limit) return hand
+    const margin = limit > 1 ? roll(limit) : limit
+    // Fend Off halves the margin, so the totals are twice as far apart
+    const total = bestTotal(opponentRoll) + (opponentRoll.tactic === FEND_OFF ? margin * 2 : margin)
     return lowerRoll(hand, Math.max(lowerTotals(hand).at(-1), total), roll)
   })
   return { ...npcRoll, hands }
@@ -101,6 +102,33 @@ export function replayDamage(setup, rolled = {}, roll = rollDie) {
   return { progress, rolled: all }
 }
 
+// The same attack on several targets: one setup each.
+// isOneRoll: everyone faces the same d20 and damage dice. Otherwise each gets a new roll.
+// Returns [{ setup, rolled, progress }]
+export function rollEach(setups, isOneRoll, roll = rollDie) {
+  let shared = {}
+  if (isOneRoll) {
+    // Roll every hand now, even if the first target has a body part to pick before the next hand
+    let first = replayDamage({ ...setups[0], onlyHand: null }, {}, roll)
+    while (first.progress.waiting) {
+      first = replayDamage({ ...setups[0], onlyHand: null }, pickPart(first.rolled, first.progress.waiting.hand, 'torso'), roll)
+    }
+    shared = Object.fromEntries(Object.entries(first.rolled).map(([hand, rolled]) => [hand, { ...rolled, picked: null }]))
+  }
+  return setups.map(setup => {
+    const { onlyHand } = setup
+    const rolled = onlyHand && shared[onlyHand] ? { [onlyHand]: shared[onlyHand] } : shared
+    return { setup, ...replayDamage(setup, rolled, roll) }
+  })
+}
+
+// The same list after a body part is picked for the first hit that needs one
+export function pickNext(parts, location) {
+  const next = parts.find(({ progress }) => progress.waiting)
+  return parts.map(part => (part !== next ? part
+    : { ...part, ...replayDamage(part.setup, pickPart(part.rolled, part.progress.waiting.hand, location)) }))
+}
+
 export const pickPart = (rolled, hand, picked) => ({ ...rolled, [hand]: { ...rolled[hand], picked } })
 export const pickD20 = (rolled, hand, d20) => ({ ...rolled, [hand]: { ...rolled[hand], d20, picked: null } })
 
@@ -127,14 +155,14 @@ export function cleanNpcAsk(ask) {
   const id = cleanId(ask?.id)
   const npcId = cleanId(ask?.npcId)
   const attacker = cleanSide(ask?.attacker)
-  return id && npcId && attacker ? { id, npcId, attacker } : null
+  return id && npcId && attacker?.hands.length > 0 ? { id, npcId, attacker } : null
 }
 
 // The GM's side: { id, defender (the NPC's roll) }, or null
 export function cleanNpcAnswer(answer) {
   const id = cleanId(answer?.id)
   const defender = cleanSide(answer?.defender)
-  return id && defender ? { id, defender } : null
+  return id && defender?.hands.length > 0 ? { id, defender } : null
 }
 
 // ── SETTINGS (this browser only) ──────────────────────────────────────────────

@@ -3,7 +3,7 @@ import armorTables from '../data/armor.json'
 import { calculate } from '../utils/calculator'
 import { useCampaignRolls, useDefendAsk, useReceivedHits } from '../utils/campaignRolls'
 import { DEFAULT_DEFENSE, applyHit, resolveDefense } from '../utils/characterTarget'
-import { loadFerocity, rollCombat } from '../utils/combatRoll'
+import { DESPERATE_EVASION, loadFerocity, rollCombat } from '../utils/combatRoll'
 import { HandResult, MovBanner } from './CombatRoller'
 import { DamageHand } from './DamageRoller'
 import DefenseForm from './DefenseForm'
@@ -36,7 +36,9 @@ function readSetup(character, defense) {
 
 function AskPanel({ character, ask, startDefense, onDefend, markSeen, sendAnswer, closeAsk }) {
   const { rolls } = useCampaignRolls(character.campaignId)
-  // Weapons and stance start as they were last time; Ferocity as it is on the sheet right now
+  // Nothing can be changed once the attack has begun, so this keeps the sheet as it was
+  const [atStart] = useState(character)
+  // Actions start as they were last time; Ferocity as it is on the sheet right now
   const [defense, setDefense] = useState(() => {
     const { active, level } = loadFerocity(character)
     return { ...startDefense, ferocity: active, ferocityLevel: level }
@@ -51,17 +53,18 @@ function AskPanel({ character, ask, startDefense, onDefend, markSeen, sendAnswer
   const result = rolls.find(r => r.kind === 'combat' && r.defender && r.attackerId === ask.npcId
     && r.targetId === ask.characterId && r.receivedAt >= ask.receivedAt)
 
-  const setup = readSetup(character, defense)
+  const setup = readSetup(atStart, defense)
   const problem = !setup ? 'Your sheet can\'t be read, so let the GM roll.'
-    : setup.mainIndex === null ? 'You have no weapon to defend with, so let the GM decide.'
-      : setup.levelMissing ? 'Enter a Ferocity spell level of 1 or more.' : ''
+    : setup.levelMissing ? 'Enter a Ferocity spell level of 1 or more.' : ''
+
+  const evades = (roll ?? setup)?.tactic === DESPERATE_EVASION
 
   const defend = async () => {
     const choices = { ...defense, main: setup.mainIndex, off: setup.offIndex, stance: setup.stance }
     const rolled = roll ?? rollCombat(setup)
     setRoll(rolled)
     setDelivery('sending')
-    onDefend(choices)
+    onDefend({ ...DEFAULT_DEFENSE, actions: defense.actions })
     setDelivery(await sendAnswer({ id: ask.id, declined: false, roll: rolled, defense: choices }) ? 'sent' : 'failed')
   }
   const letGmRoll = () => {
@@ -75,16 +78,23 @@ function AskPanel({ character, ask, startDefense, onDefend, markSeen, sendAnswer
         {result ? `${ask.npcName} attacked you` : `${ask.npcName} attacks you!`}
       </div>
 
-      {result ? (
+      {result && evades ? (
+        <>
+          <div style={side}>You used Desperate Evasion, so nobody rolled.</div>
+          <MovBanner fight={result} text={`${ask.npcName} wins`} forDefender />
+        </>
+      ) : result ? (
         <>
           <div style={side}>You · Actions spent: {result.defender.actions}</div>
           <div style={handRow}>{result.defender.hands.map(hand => <HandResult key={hand.hand} hand={hand} />)}</div>
-          <MovBanner mov={result.mov} winner={result.mov > 0 ? `${ask.npcName} wins` : 'You win'} forDefender />
+          <MovBanner fight={result} text={result.winner === 'attacker' ? `${ask.npcName} wins` : 'You win'} forDefender />
+          {result.defender.tactic && <div style={side}>You used {result.defender.tactic}, so you have no damage roll.</div>}
           <div style={side}>{ask.npcName} · Actions spent: {result.actions}</div>
           <div style={handRow}>{result.hands.map(hand => <HandResult key={hand.hand} hand={hand} />)}</div>
         </>
       ) : roll ? (
         <>
+          {evades && <div style={side}>Desperate Evasion: no combat roll.</div>}
           <div style={handRow}>{roll.hands.map(hand => <HandResult key={hand.hand} hand={hand} />)}</div>
           <div role="status" style={{ ...side, color: delivery === 'failed' ? '#c94a4a' : 'var(--text2)' }}>
             {delivery === 'failed' ? 'Your roll didn\'t reach the GM. Check your connection and send it again.' : 'Waiting for the GM…'}

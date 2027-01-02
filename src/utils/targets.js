@@ -74,6 +74,16 @@ export function blankTarget() {
   }
 }
 
+// The targets ticked for an attack on several: [{ target, isRear }]
+// choice: { picked: [{ id, isRear }], customs: [targets typed in by the player] }
+// exceptId: a target that is already being attacked
+export function chosenTargets(targets, { picked, customs }, exceptId = null) {
+  return [...targets, ...customs].filter(({ id }) => id !== exceptId).flatMap(target => {
+    const pick = picked.find(({ id }) => id === target.id)
+    return pick ? [{ target, isRear: pick.isRear }] : []
+  })
+}
+
 export function blankHand(name = '') {
   return {
     name, combatDie: 'd10', damageDie: '1d4',

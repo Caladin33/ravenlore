@@ -9,6 +9,7 @@ import { MAX_TARGETS, blankTarget, copyTarget } from '../utils/targets'
 import ConfirmModal from './ConfirmModal'
 import NpcAttack, { HitStatus } from './NpcAttack'
 import NpcShoot from './NpcShoot'
+import CheckPrompt from './CheckPrompt'
 import PenaltyPrompt from './PenaltyPrompt'
 import TargetEditor from './TargetEditor'
 
@@ -57,9 +58,9 @@ function attackSummary({ attack }) {
 function lastWin(npc, rolls, opponents) {
   const roll = rolls.find(r => r.kind === 'combat' && r.defender && r.targetId === npc.id)
   const opponent = roll && opponents.find(o => o.id === roll.attackerId)
-  if (!opponent || roll.mov >= 0) return null
+  if (!opponent || roll.winner !== 'defender') return null
   const crits = (name) => (roll.defender.hands.some(h => h.hand === name && h.isCrit) ? '1' : '0')
-  return { rollId: roll.id, opponentId: opponent.id, name: opponent.name, mov: -roll.mov, main: crits('main'), offhand: crits('offhand') }
+  return { rollId: roll.id, opponentId: opponent.id, name: opponent.name, mov: -roll.mov, main: crits('main'), offhand: crits('offhand'), tactic: roll.tactic }
 }
 
 // The GM's targets for one campaign
@@ -213,6 +214,7 @@ export default function TargetManager({ campaignId, title = 'Targets', character
       })}
 
       <PenaltyPrompt campaignId={campaignId} />
+      <CheckPrompt campaignId={campaignId} />
       {deleting && (
         <ConfirmModal message={`Delete ${deleting.name} from your targets?`} confirmLabel="Delete" dangerous
           onConfirm={remove} onCancel={() => setDeleting(null)} />

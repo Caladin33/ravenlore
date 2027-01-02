@@ -3,17 +3,21 @@ import { Shield, Sun, Flame, HeartPlus, Sword, Star } from 'lucide-react'
 import martialSkillsData from '../data/martialSkills.json'
 import generalSkillsData from '../data/generalSkills.json'
 import arcaneSkillsData from '../data/arcaneSkills.json'
-import racesData from '../data/races.json'
+import { getRace } from '../utils/raceUtils'
 import { GeneralSkillCard } from './GeneralSkillCard'
 import { RankedSkillTable, SkillTableRow, THEMES, checkPrereq, RulesHeader } from './RankedSkillTable'
 import SaveConfirmModal from './SaveConfirmModal'
 import ConfirmModal from './ConfirmModal'
+import { calculate } from '../utils/calculator'
+import { MAX_FAVORITES, readFavorites, toggleFavorite } from '../utils/checkRoll'
 import selfImprovementData from '../data/selfImprovementSkills.json'
 
 const OBSCURE_CATEGORIES = ['infernal', 'lycanthropy', 'animal']
 const SPIRITUAL_CATEGORIES = ['spellcaster', 'guild', 'divine', 'balance']
 const SPIRITUAL_LABELS = { spellcaster: 'Arcane', guild: 'Guild', divine: 'Divine', balance: 'Balance' }
 const OBSCURE_LABELS = { infernal: 'Infernal', lycanthropy: 'Lycanthropy', animal: 'Animal' }
+
+const TRADE_NAMES = generalSkillsData.map(skill => skill.name)
 
 const DIVINE_MARKS = ['Blood','Death','Iron','Life','Light','Mischief','Passion','Storms','War','Wisdom']
 
@@ -549,7 +553,7 @@ function BuyAuraModal({ char, stats, arcaneSkillDefs, ownedAuras, auraCap, unspe
 
 // ── HELPERS ───────────────────────────────────────────────────────────────────
 function getEffectiveAttributes(char) {
-  const race = racesData[char.race?.charAt(0).toLowerCase() + char.race?.slice(1).replace(/\s+/g, '') || 'human'] || {}
+  const race = getRace(char.race)
   const attrs = char.attributes || {}
   const ms = char.martialSkills || {}
   const si = char.selfImprovementSkills || {}
@@ -569,7 +573,7 @@ function calcSkillScore(skill, char, attrs) {
   const formula = (skill.freeBase || '').toUpperCase().replace(/\s+/g, '')
   const pts = parseInt(char.generalSkills?.[skill.name]?.pointsInvested) || 0
   const mult = parseInt(skill.costMultiplier) || 1
-  const race = racesData[char.race?.charAt(0).toLowerCase() + char.race?.slice(1).replace(/\s+/g, '') || 'human'] || {}
+  const race = getRace(char.race)
   const racialBonus = race.generalSkillBonus || 0
   let freeBase = 0
   if (formula && formula !== 'NONE' && formula !== '') {
@@ -768,7 +772,7 @@ function calcAuraCap(char) {
 function getOwnedAuras(char) {
   return AURA_SKILLS.filter(name => (parseInt(char.arcaneSkills?.[name]?.rank) || 0) > 0)
 }
-export default function SkillEditor({ character, onSave, onSubmitPending, onBack, gmModeActive, stats }) {
+export default function SkillEditor({ character, onSave, onUpdateCharacter, onSubmitPending, onBack, gmModeActive, stats }) {
   const lsKey = `skillEditor_tabs_${character?.id || 'default'}`
 
   const [activeTab, setActiveTab] = useState(() => {
@@ -804,6 +808,24 @@ export default function SkillEditor({ character, onSave, onSubmitPending, onBack
 
   const arcaneSkills = useMemo(() => getAllArcaneSkills(arcaneSkillsData), [])
   const effectiveAttrs = useMemo(() => getEffectiveAttributes(char), [char])
+
+  // Full Trades scores with the changes made here, including items and druid form.
+  // The limits on buying points use calcSkillScore() instead, which leaves those out.
+  const tradeScores = useMemo(() => {
+    try { return calculate(char).tradeScores }
+    catch (e) { console.error('Calculator error:', e); return {} }
+  }, [char])
+
+  // Favorites save at once, onto the saved character, so changes here that aren't saved or
+  // approved yet don't go with them.
+  const favorites = readFavorites(character.favoriteSkills, TRADE_NAMES)
+  const [isFavoriteUnsaved, setIsFavoriteUnsaved] = useState(false)
+  const changeFavorite = async (name) => {
+    let isSaved = false
+    try { isSaved = await onUpdateCharacter({ ...character, favoriteSkills: toggleFavorite(favorites, name) }) !== false }
+    catch (error) { console.error('Error saving favorites:', error) }
+    setIsFavoriteUnsaved(!isSaved)
+  }
 
   const pointTotals = useMemo(() => {
     let selfImprovementSpent = 0
@@ -901,7 +923,7 @@ const handleSave = () => {
 
     // GM has approval authority — apply edits directly to the player's character, skip the pending queue
     if (gmMode) {
-      onSave(char)
+      onSave({ ...char, favoriteSkills: character.favoriteSkills })
       setShowConfirm(false)
       return
     }
@@ -1605,12 +1627,17 @@ const isMobile = typeof window !== 'undefined' && window.matchMedia('(max-width:
                 <div style={{ fontSize: '.7rem', letterSpacing: '.08em', color: '#4a9e4a', textTransform: 'uppercase', fontFamily: 'Georgia, serif' }}>Mult</div>
               </div>
             </div>
+            <div role="status" style={{ padding: '6px 12px', fontSize: '.75rem', fontFamily: 'Georgia, serif', color: isFavoriteUnsaved ? '#c94a4a' : 'var(--text3)', borderBottom: '1px solid var(--border)' }}>
+              {isFavoriteUnsaved ? "Your last Favorite change wasn't saved. Check your connection, then change any Favorite to try again."
+                : `Favorites: ${favorites.length} of ${MAX_FAVORITES}. They show in the Check pop-up, and save as you tick them.`}
+            </div>
             <div>
               {filterSkills(generalSkillsData).map((skill, idx) => {
                 const pts = parseInt(char.generalSkills?.[skill.name]?.pointsInvested) || 0
-                const score = effectiveAttrs ? calcSkillScore(skill, char, effectiveAttrs) : 0
+                const trainedScore = effectiveAttrs ? calcSkillScore(skill, char, effectiveAttrs) : 0
                 const getSkillScore = (name) => { const s = generalSkillsData.find(x => x.name === name); return s ? calcSkillScore(s, char, effectiveAttrs || {}) : 0 }
-                return <GeneralSkillCard key={skill.name} skill={skill} score={score} stats={undefined} character={char} pointsInvested={pts} getSkillScore={getSkillScore} gmMode={gmMode} lockedPoints={lockedPoints} onUpdate={(newPts) => handleUpdate(skill.name, newPts, 'general')} tourId={idx === 0 ? 'skills-acting' : undefined} />
+                return <GeneralSkillCard key={skill.name} skill={skill} score={tradeScores[skill.name] ?? trainedScore} trainedScore={trainedScore} stats={undefined} character={char} pointsInvested={pts} getSkillScore={getSkillScore} gmMode={gmMode} lockedPoints={lockedPoints} onUpdate={(newPts) => handleUpdate(skill.name, newPts, 'general')} tourId={idx === 0 ? 'skills-acting' : undefined}
+                  isFavorite={favorites.includes(skill.name)} canFavorite={favorites.includes(skill.name) || favorites.length < MAX_FAVORITES} onFavorite={() => changeFavorite(skill.name)} />
               })}
             </div>
           </div>
