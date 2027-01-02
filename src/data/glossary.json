@@ -177,7 +177,7 @@
   {
     "id": "mana",
     "term": "Mana",
-    "body": "Magical fuel that replenishes with time. Everyone has mana equal to their Arcane Power, but spellcasters learn to greatly increase their supply. You regain 1 mana every 10 minutes, or faster with the Arcane Focus skill. It costs 1 mana per spell level to cast a spell."
+    "body": "Magical fuel that replenishes with time. Everyone has mana equal to their Arcane Power, but spellcasters learn to greatly increase their supply. You regain mana through ritual meditation. It costs 1 mana per spell level to cast a spell."
   },
   {
     "id": "marginOfVictory",
