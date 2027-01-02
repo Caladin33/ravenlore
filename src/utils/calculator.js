@@ -248,7 +248,7 @@ export function calculate(char, session = {}) {
 
   // ── EFFECTIVE ATTRIBUTES (before druid form) ──
   let STR = strBase + (race.strModifier || 0) + (items.str || 0) + Math.floor(bbRank / 3)
-  let DEX = dexBase + (items.dex || 0) + Math.floor(rtRank / 3) + rtData.attrBonus
+  let DEX = dexBase + (items.dex || 0) + rtData.attrBonus
   let CON = conBase + (race.conModifier || 0) + (items.con || 0) + Math.floor(condRank / 3)
    let AW  = awBase  + (items.aw  || 0) + otData.attrBonus + markWarBonus
   const CHR = chrBase + (race.chrModifier || 0) + (items.chr || 0) + Math.floor(persuRank / 3)
