@@ -277,12 +277,14 @@ export function calculate(char, session = {}) {
   const helm = getHelm(helmCode)
   const helmAwPenalty = -(helm?.awPenalty || 0)
  const racialAwBonus = race.awModifier || 0
-  const strCheck = bbRank - Math.floor(bbRank / 3)
-  const dexCheck = rtData.checkMod
-  const conCheck = condRank - Math.floor(condRank / 3)
-  const awCheck  = otData.checkMod + helmAwPenalty + racialAwBonus
-  const chrCheck = persuRank - Math.floor(persuRank / 3)
-  const wpCheck  = hrRank - Math.floor(hrRank / 3)
+  const allChecks = skillRank(char, 'The search for Enlightenment') // +1 on every attribute check per rank
+  const itemCheck = (key) => parseInt(items[key]) || 0 // from the Stuff page
+  const strCheck = bbRank - Math.floor(bbRank / 3) + allChecks + itemCheck('strCheck')
+  const dexCheck = rtData.checkMod + allChecks + itemCheck('dexCheck')
+  const conCheck = condRank - Math.floor(condRank / 3) + allChecks + itemCheck('conCheck')
+  const awCheck  = otData.checkMod + helmAwPenalty + racialAwBonus + allChecks + itemCheck('awCheck')
+  const chrCheck = persuRank - Math.floor(persuRank / 3) + allChecks + itemCheck('chrCheck')
+  const wpCheck  = hrRank - Math.floor(hrRank / 3) + allChecks + itemCheck('wpCheck')
 
   // ── ADVANTAGE / DISADVANTAGE FLAGS ────────
  const adv = race.advantages || []

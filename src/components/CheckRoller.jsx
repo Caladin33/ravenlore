@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useCampaignRolls } from '../utils/campaignRolls'
 import {
-  ATTRIBUTES, MAX_BONUS, advantageOf, advantageText, attributeCheck, checkText, findSkills, rollCheck, skillCheck,
+  ATTRIBUTES, MAX_BONUS, advantageOf, advantageText, attributeCheck, checkText, findSkills, readFavorites, rollCheck, skillCheck,
 } from '../utils/checkRoll'
 
 const label = {
@@ -19,6 +19,8 @@ const button = {
 const goldButton = { ...button, background: 'rgba(201,168,76,.12)', border: '1px solid var(--gold)', color: 'var(--gold2)' }
 const SITUATIONS = [{ value: -1, name: 'Disadvantage' }, { value: 0, name: 'Normal' }, { value: 1, name: 'Advantage' }]
 
+const TITLES = { main: 'Check', attributes: 'Attribute Check', favorites: 'Favorites' }
+
 // One check to roll, with what it adds: "Awareness +14 · Advantage"
 function CheckButton({ check, onRoll, disabled }) {
   const value = check.score + check.checkMod
@@ -35,7 +37,7 @@ function CheckButton({ check, onRoll, disabled }) {
 
 function CheckDialog({ character, stats, onClose }) {
   const { status, shareCheck } = useCampaignRolls(character.campaignId)
-  const [isPickingAttribute, setIsPickingAttribute] = useState(false)
+  const [page, setPage] = useState('main') // a key of TITLES
   const [search, setSearch] = useState('')
   const [situation, setSituation] = useState(0)
   const [bonusText, setBonusText] = useState('')
@@ -49,7 +51,9 @@ function CheckDialog({ character, stats, onClose }) {
 
   const typed = bonusText.trim()
   const bonus = typed === '' ? 0 : /^[+-]?\d{1,3}$/.test(typed) ? Number(typed) : null
-  const found = findSkills(Object.keys(stats.tradeScores), search)
+  const skillNames = Object.keys(stats.tradeScores)
+  const found = findSkills(skillNames, search)
+  const favorites = readFavorites(character.favoriteSkills, skillNames)
 
   const roll = (check) => {
     const rolled = rollCheck(check, { situation, bonus })
@@ -71,7 +75,7 @@ function CheckDialog({ character, stats, onClose }) {
         borderRadius: 10, padding: '16px 18px', fontFamily: 'Georgia, serif', color: 'var(--text2)', boxShadow: '0 8px 40px rgba(0,0,0,.7)',
       }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, marginBottom: 12 }}>
-          <span style={{ color: 'var(--gold2)', fontSize: '1.1rem' }}>{isPickingAttribute ? 'Attribute Check' : 'Check'}</span>
+          <span style={{ color: 'var(--gold2)', fontSize: '1.1rem' }}>{TITLES[page]}</span>
           <button type="button" onClick={onClose} style={{ ...button, padding: '5px 12px', fontSize: '.85rem' }}>Close</button>
         </div>
 
@@ -111,19 +115,22 @@ function CheckDialog({ character, stats, onClose }) {
         </div>
         {bonus === null && <div style={{ marginTop: -8, marginBottom: 12, fontSize: '.8rem', color: '#c94a4a' }}>The bonus must be a whole number, {MAX_BONUS} at most.</div>}
 
-        {isPickingAttribute ? (
+        {page !== 'main' ? (
           <>
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 12 }}>
-              {ATTRIBUTES.map(({ key }) => buttonFor(attributeCheck(stats, key)))}
+              {page === 'attributes' ? ATTRIBUTES.map(({ key }) => buttonFor(attributeCheck(stats, key)))
+                : favorites.length > 0 ? favorites.map(name => buttonFor(skillCheck(stats, name)))
+                : <span style={{ fontSize: '.9rem' }}>No favorites yet. Open Skills, then Trades, and tick Favorite on the skills you check often.</span>}
             </div>
-            <button type="button" onClick={() => setIsPickingAttribute(false)} style={button}>← Back</button>
+            <button type="button" onClick={() => setPage('main')} style={button}>← Back</button>
           </>
         ) : (
           <>
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 14 }}>
               {buttonFor(attributeCheck(stats, 'aw'))}
               {buttonFor(skillCheck(stats, 'Stealth'))}
-              <button type="button" onClick={() => setIsPickingAttribute(true)} style={{ ...button, flex: '1 1 150px', textAlign: 'left' }}>Attributes…</button>
+              <button type="button" onClick={() => setPage('attributes')} style={{ ...button, flex: '1 1 150px', textAlign: 'left' }}>Attributes…</button>
+              <button type="button" onClick={() => setPage('favorites')} style={{ ...button, flex: '1 1 150px', textAlign: 'left' }}>Favorites…</button>
             </div>
             <label>
               <span style={label}>Find a skill</span>

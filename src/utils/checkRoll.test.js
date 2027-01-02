@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  ATTRIBUTES, advantageOf, advantageText, attributeCheck, checkText, cleanCheckRoll, findSkills, rollCheck, skillCheck,
+  ATTRIBUTES, MAX_FAVORITES, advantageOf, advantageText, attributeCheck, checkText, cleanCheckRoll, findSkills, readFavorites, rollCheck, skillCheck, toggleFavorite,
 } from './checkRoll.js'
 
 const stats = {
@@ -68,6 +68,18 @@ test('finds skills by any part of the name, best matches first', () => {
   assert.deepEqual(findSkills(names, 'l'), ['Lawyer', 'Climb Walls', 'Sailing', 'Wood Lore'])
   assert.deepEqual(findSkills(names, '  '), [])
   assert.deepEqual(findSkills(names, '(['), [])
+})
+
+test('favorites are added and removed, up to the limit', () => {
+  const names = Array.from({ length: 20 }, (_, i) => `Skill ${String.fromCharCode(65 + i)}`)
+  assert.deepEqual(toggleFavorite([], 'Skill B'), ['Skill B'])
+  assert.deepEqual(toggleFavorite(['Skill B', 'Skill A'], 'Skill B'), ['Skill A'])
+  const full = names.slice(0, MAX_FAVORITES)
+  assert.deepEqual(toggleFavorite(full, 'Skill T'), full)
+  assert.equal(toggleFavorite(full, 'Skill A').length, MAX_FAVORITES - 1)
+  assert.deepEqual(readFavorites(['Skill C', 'Gone', 'Skill A', 'Skill C', 7], names), ['Skill A', 'Skill C'])
+  assert.equal(readFavorites(names, names).length, MAX_FAVORITES)
+  for (const bad of [undefined, null, 'Skill A', {}]) assert.deepEqual(readFavorites(bad, names), [])
 })
 
 test('shared checks are rebuilt, and bad ones refused', () => {

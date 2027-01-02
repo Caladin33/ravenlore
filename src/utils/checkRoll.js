@@ -9,6 +9,7 @@ export const ATTRIBUTES = [
   { key: 'aw', name: 'Awareness' }, { key: 'chr', name: 'Charisma' }, { key: 'wp', name: 'Willpower' },
 ]
 export const MAX_BONUS = 999
+export const MAX_FAVORITES = 12
 
 const SIDES = { attribute: 20, skill: 100 }
 
@@ -64,6 +65,18 @@ export function findSkills(names, text) {
   const starts = (name) => name.toLowerCase().startsWith(wanted)
   const found = names.filter(name => name.toLowerCase().includes(wanted))
   return [...found.filter(starts), ...found.filter(name => !starts(name))]
+}
+
+// The character's saved favorites that are still skills, in alphabetical order
+export function readFavorites(saved, names) {
+  const wanted = Array.isArray(saved) ? saved : []
+  return names.filter(name => wanted.includes(name)).sort((a, b) => a.localeCompare(b)).slice(0, MAX_FAVORITES)
+}
+
+// Adds or removes one favorite. Nothing is added past the limit.
+export function toggleFavorite(favorites, name) {
+  if (favorites.includes(name)) return favorites.filter(favorite => favorite !== name)
+  return favorites.length < MAX_FAVORITES ? [...favorites, name] : favorites
 }
 
 // ── CHECKING SHARED ROLLS ─────────────────────────────────────────────────────

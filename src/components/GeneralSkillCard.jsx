@@ -125,7 +125,7 @@ function EditablePoints({ value, onCommit, isActive }) {
 // score: what the character has now, with items and druid form
 // trainedScore: without those. It decides how many points can be bought.
 // ── SKILL ROW ─────────────────────────────────────────────────────────────────
-export function GeneralSkillCard({ skill, score, trainedScore, pointsInvested, onAdd, onRemove, getSkillScore, onUpdate, lockedPoints, gmMode, stats, character, tourId }) {
+export function GeneralSkillCard({ skill, score, trainedScore, pointsInvested, onAdd, onRemove, getSkillScore, onUpdate, lockedPoints, gmMode, stats, character, tourId, isFavorite, canFavorite, onFavorite }) {
   const [expanded, setExpanded] = useState(false)
 
   const prereq = parsePrereq(skill.prereq)
@@ -208,6 +208,13 @@ export function GeneralSkillCard({ skill, score, trainedScore, pointsInvested, o
           {atMax && (
             <div style={{ fontSize: '.6rem', color: '#c9a84c', fontFamily: 'Georgia, serif', marginTop: 1 }}>⚑ At maximum</div>
           )}
+          <label onClick={e => e.stopPropagation()} style={{
+            display: 'inline-flex', alignItems: 'center', gap: 5, marginTop: 3, padding: '2px 0', fontSize: '.72rem', fontFamily: 'Georgia, serif',
+            color: isFavorite ? '#c9a84c' : 'var(--text3)', cursor: canFavorite ? 'pointer' : 'not-allowed', opacity: canFavorite ? 1 : .5,
+          }}>
+            <input type="checkbox" checked={isFavorite} disabled={!canFavorite} onChange={onFavorite} style={{ margin: 0, accentColor: '#c9a84c' }} />
+            Favorite
+          </label>
         </div>
 
         {/* Score */}
